@@ -2095,3 +2095,33 @@ small eddies. p(x | z) is learned exactly and calibrated.
   12.7; seed 1 -3.5): sharper, with heavier misses in the tails.
 - Latent log score = the prior-dependent part of the exact field log-likelihood (Laplace split). It now ranks priors
   directly and is the honest target for improving p(ẑ).
+
+### F-57. The independent distribution forecaster (sinh-arcsinh, channel queries) matches module 1 at long leads but trails it at short leads; module 1's lr is unstable under the log score (D-057, 2026-11-16)
+
+Seed 0, run `.tmps/runs_df/df_seed0` (lr 1e-4, dropout 0.1, 4000 steps, best held-out NLL 0.403), eval
+`.tmps/eval_df/seed0/` (`summary.txt`, `rmse_by_lead.png`, `log_score_by_lead.png`, `pit.png`, `shape_params.png`,
+`densities.png`, `bands_lead{8,32}.png`). Validation targets [8000, 10000), canonical z.
+
+Training (diagnosis, `.tmps/runs_df/diag*`, `long_*`): with module 1's lr 1e-3 the train AND held-out log score improve
+for 150-400 steps, then rise to near climatology (widths inflate, |grad| 0.1 -> 10-90). Not weight decay (wd 0 the same),
+not the shapes (all-Gaussian the same), not SDPA (checked exact at this batch), not cured by β-NLL 0.5 or 1. lr 1e-4
+trains monotonically; lr 2e-4 peaks (0.404 at step 1750) then collapses. Dropout 0.4 stalls at ~1.0; 0.1 reaches 0.40.
+Reading: curvature of the log score grows ~1/w² as cyclic widths sharpen, so a fixed step becomes too large.
+
+| lead | RMSE median: dist. forecaster / module 1 / persistence | marginal log score / ch | joint latent log score (module-3 priors: gauss, net, exaggerated) |
+|---|---|---|---|
+| 1 | 0.387 / 0.291 / 0.430 | +0.72 | 45.2 (64.9, 66.1, -38.4) |
+| 8 | 0.560 / 0.379 / 0.850 | -0.06 | 15.3 |
+| 32 | **0.588 / 0.603** / 1.276 | -0.36 | -0.2 (12.9, 7.2, -68.1) |
+| 64 | **0.624 / 0.625** / 1.344 | -0.53 | -7.4 |
+
+- Per family: cyclic matches module 1 to lead ~15 and beats it after (lead 32 0.141 vs 0.179); chaotic is far worse at
+  short leads (lead 8 0.715 vs 0.373: the median lags and smooths the fast wiggles) and slightly better past lead ~30;
+  stationary worse at every lead (lead 1 0.920 vs 0.701); noise worse to lead ~25, equal after.
+- Calibration (PIT): stationary flat; chaotic flat from lead 8 on, dome at lead 1 (too wide); cyclic dome growing with lead
+  (too wide at 32 / 64, though its centre is best there); noise dome at lead 1.
+- Learned shapes: chaotic δ = 1.72 at lead 1 (10-90 % 1.47-1.95) -- a flat middle, as the user's prior said -- falling
+  below 1 (heavier tails, 0.8-0.9) past lead 5; chaotic ε spread ±0.6 over launches, median ~0. Cyclic skew small
+  (|ε| median 0.06) but it does follow the cycle (bands figure: ε oscillates with the phase, ±0.1-0.15 at lead 8).
+- The joint log score stays below the module-3 priors (which sit on module 1's ẑ): the short-lead centre is the gap,
+  not the copula or the shape. The model is the first p(ẑ) here that never reads ẑ.

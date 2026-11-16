@@ -3182,3 +3182,29 @@ p(x) with an error covariance, trained by KL(p(x) || p(x̂)); "Recommended versi
 - Readout `src/probes/eval_kernel_decoder.py`: reconstruction from true z; forecasts with the SAME latent samplers as the
   flow runs (fixed Gaussian, network, exaggerated) at leads 1 / 32 vs the flow decoders; latent log score log p_ẑ(z_true)
   from each prior's quantile tables + Gaussian copula. Out `.tmps/eval_kd/seed{0..4}/`.
+
+## D-057 — DISTRIBUTION FORECASTER: a second, independent attention model that outputs p(ẑ(t+a)) directly (module 2)
+
+**Date:** 2026-11-16. **Source:** user (design record `memory/conditional_forecast_design.md` §19, Q1-Q4 confirmed one at a
+time). Module 2's deterministic attention forecaster is unchanged; this model reads no ẑ from it.
+- Marginal per channel and lead = SINH-ARCSINH (Jones & Pewsey 2009): y = (z - μ)/w, η = sinh(δ asinh(y) - ε) ~ N(0, 1).
+  Family decides the free parameters: stationary / noise ε = 0, δ = 1 (Gaussian, width learned); cyclic ε free, δ = 1;
+  chaotic ε and δ free (δ > 1 = lighter tails / flatter middle). Bounds ε ∈ [-3, 3], δ ∈ [0.5, 4].
+- Architecture = CHANNEL QUERIES: own causal trunk (module 1's token [z, Δz] per step, rotary, d 64, 3 blocks, own
+  weights) -> per channel a query = family vector + kernel vector (small shared CNN on the channel's footprint, masks
+  [k, 2, 64, 64] scaled to peak 1) + its own last 16 values; query blocks = causal cross-attention to the trunk
+  (steps <= t), then self-attention across channels at each t; head -> (μ, w, ε, δ) for 64 leads, zero-initialized
+  (start = persistence μ = z_i(t)).
+- Loss = negative log score of the true z(t+a) under the marginals (every channel, lead, launch with target < t_fit).
+- Joint = fixed Gaussian copula per lead: R = correlation of the normal scores η on the held-out [7750, 8000)
+  targets, shrunk 10 % (D-051/D-053 recipe).
+- Data: twin_seed{s}'s live channels and families; canonical z = (S - mean) / std on [0, 8000) (the same units as the
+  module-3 priors, so latent log scores compare directly). Fit targets < 7750, checkpoint by held-out log score on
+  [7750, 8000), validation [8000, 10000) read only at the end.
+- Readout: RMSE of the median by lead (vs module 1's twin), marginal log score and PIT per family by lead, joint latent
+  log score at leads 1 / 32 against the fixed-Gaussian / network / exaggerated priors (eval_kd), shape figures
+  (density per family on launches, skew vs cycle phase).
+- Code: `src/models/dist_forecaster.py`, `src/train/train_dist_forecaster.py`, `config/dist_forecaster.yaml`,
+  `src/probes/eval_dist_forecaster.py`. Runs `.tmps/runs_df/df_seed{s}`, eval `.tmps/eval_df/seed{s}/`.
+- Amended 2026-11-16 after the first runs (F-57): training uses lr 1e-4, dropout 0.1, 4000 steps -- module 1's lr 1e-3 /
+  dropout 0.4 collapse under the log score. Diagnostic switches kept in the config (`shapes`, `beta_nll`), off by default.

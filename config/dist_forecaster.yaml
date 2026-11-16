@@ -1,0 +1,39 @@
+# VENN module 2 -- DISTRIBUTION FORECASTER (D-057): a second attention model, independent of the deterministic one,
+# that outputs the sinh-arcsinh distribution of z(t+a) per channel and lead.
+#   python -m src.train.train_dist_forecaster df.obs_seed=0
+defaults:
+  - config              # inherit seed / device
+  - _self_
+
+df:
+  hf_dir: /home/sysadmin/jlee/venn/.claude/worktrees/history-forecastor/.tmps/runs_hf   # twin_seed{s}: channels + families
+  obs_seed: 0
+  t_tr: 8000            # canonical units = mean / std of S on [0, t_tr) (same as the module-3 priors); validation after
+  t_fit: 7750           # targets < t_fit train; [t_fit, t_tr) = held-out checkpoint selection + copula fit
+  leads: 64
+  # --- model ---
+  d: 64
+  layers: 3             # trunk blocks (module 1's setting)
+  query_layers: 2       # channel-query blocks (cross-attention to the trunk + across channels)
+  heads: 4
+  dropout: 0.1          # 0.4 (module 1's) stalls the log score at ~1.0 held-out; 0.1 reached 0.40 (F-57)
+  # --- optimization ---
+  steps: 4000
+  lr: 1.0e-4            # NOT module 1's 1e-3: under the log score the curvature grows ~1/w^2 as widths sharpen and
+                        # lr >= 2e-4 blows up after its peak (train AND held-out loss rise, widths inflate; F-57)
+  weight_decay: 0.3
+  grad_clip: 1.0
+  batch: 4              # full-history sequences per step
+  max_start: 500        # sequence = z[s0 : t_fit], s0 ~ U[0, max_start)
+  min_sight: 32
+  eval_every: 250       # held-out log score -> TensorBoard + best checkpoint
+  copula_shrink: 0.1    # R = (1 - s) corr(eta) + s I on the held-out targets, per lead
+  # --- diagnostics (2026-11-16: the first runs' train AND held-out log score worsened after a few hundred steps) ---
+  shapes: true          # false = every family Gaussian (eps = 0, delta = 1): separates the shapes from mu / w
+  beta_nll: 0.0         # beta-NLL weight w^(2 beta) (Seitzer 2022); 0 = plain log score
+
+hydra:
+  run:
+    dir: ${hydra:runtime.cwd}/.tmps/runs_df/${now:%Y%m%d_%H%M%S}
+  job:
+    chdir: true

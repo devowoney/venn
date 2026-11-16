@@ -295,3 +295,34 @@ recommended version) -> D-056
 Inputs z_i m_i (each latent painted on its own footprint), K⁺S, Kᵀz, coverage; circular U-Net with FiLM by z; output
 μ = K⁺S + P_⊥ f (K μ = S exactly) and log σ² (diagonal Σ_x); Gaussian NLL on true (z, x) pairs. Alternative offered:
 cross-attention token decoder (one decoder for any mask set).
+
+## 19. A SECOND attention forecaster that outputs p(ẑ) directly (user 2026-11-16)
+User: "1. attention based forecast is good. let it be. 2. add another attention based forecastor which predicts the
+distribution in latent space p(ẑ). Completely independent from the 1st model. From the idea of the family decoder, this
+model sees the signal's family type and kernel (embedded) and makes the distribution prediction. Target distribution:
+the same prior (stationary: narrow Gaussian, cyclic: skewed but changing with the cyclic phase, chaotic: middle-flat,
+noise: normal)."
+Fixed by the user: module 2's deterministic attention forecaster stays as it is; the new model reads NO ẑ from it
+(so it predicts the centre as well as the shape); inputs include the observer's family per channel and an embedding of
+that channel's kernel (mask / K row).
+Evidence the assistant brought to the target question (for the record):
+- One outcome per launch -> the "target distribution" is the model's FORM; it is fitted to outcomes by a proper score.
+- F-56: IMPOSED shapes (D-054 narrow 0.5 w stationary, one-sided cyclic ramp) had latent log score -37 / -78 vs +63 / +7
+  for the learned Gaussian net; F-53: the sliding-fit direction of travel was often the wrong way.
+- F-50/F-51: with learned parameters the family shape was within ±1 % of an all-Gaussian net in CRPS.
+- Q1 -> user 2026-11-16: **(a), sinh-arcsinh** (confirmed). Assistant's proposal was: the shape form. Assistant recommends ONE flexible family with Gaussian as a special case (sinh-arcsinh:
+  location, scale, skew ε, tail weight δ; δ > 1 = flat middle), the family type deciding which of ε / δ are free,
+  trained by log score (full support, so the likelihood exists, unlike the uniform window of D-052).
+  Per family: stationary / noise ε = 0, δ = 1 (Gaussian, width learned); cyclic ε free (sign from the phase it sees),
+  δ = 1; chaotic δ free (flat middle allowed), ε free. Loss = negative log score on the true z(t+a).
+- Q2 -> user 2026-11-16: **(a), channel queries** (confirmed). Own time trunk (same token as module 1: all channels +
+  increments per step, own weights); per channel a query = family vector + kernel vector (small shared CNN on its
+  footprint, masks [k, V, H, W]) + its own last values; queries cross-attend causally to the trunk (steps <= t) and
+  self-attend across channels; head -> (μ, log w, ε, log δ) per channel x lead. Rejected: (b) shared summary + labelled
+  head (kernel only labels), (c) channel x time tokens (heaviest, far from module 1).
+- Q3 -> user 2026-11-16: **(a), fixed Gaussian copula fitted afterwards** (confirmed). Marginals trained alone on log
+  score; R = correlation of held-out normal scores Φ⁻¹(F_i(z_i)), shrunk 10 % (D-051/D-053 recipe), so existing
+  samplers / kernel decoder take it unchanged. Per-launch copula from the queries = possible next step, not now.
+- Q4 -> user 2026-11-16: **(a), all 64 leads in one model** (confirmed); copula R per lead; reported by lead. -> D-057
+- Built and run on seed 0 -> F-57 (lr had to drop to 1e-4: module 1's 1e-3 collapses under the log score). Equal to
+  module 1 at long leads, behind at short leads; next step for the user.

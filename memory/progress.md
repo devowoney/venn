@@ -2115,3 +2115,8 @@ far (RMSE 0.2053, CRPS 0.0593, spread-error corr +0.63). Next for the user.
 2026-11-16: math of p(ẑ) -> p(x̂) (§17) and the kernel-aware Gaussian decoder (user, D-056, F-56): exact from the true z
 (noise floor, 90 % coverage 89.9 %), but behind the flow on forecasts; the flow had been correcting p(ẑ); the exaggerated
 prior is overconfident (latent log score -37 / -78). Latent log score now ranks priors. Next for the user.
+2026-11-16: second, independent attention forecaster for p(ẑ) (user, design §19 Q1-Q4, D-057, F-57): sinh-arcsinh
+marginals, channel queries (family + kernel + own past), fixed copula, 64 leads. lr 1e-3 collapses under the log score;
+lr 1e-4 / dropout 0.1 / 4000 steps trains. Seed 0: equals module 1 at leads 32-64 (RMSE 0.588 vs 0.603), behind at
+short leads (chaotic, stationary); chaotic picks a flat middle at lead 1 (δ 1.7); joint log score below the module-3
+priors (45 vs 66 at lead 1, -0.2 vs 7-13 at lead 32). Next for the user.
