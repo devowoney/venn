@@ -131,7 +131,8 @@ class DistForecaster(nn.Module):
         past = pad.unfold(1, OWN + 1, 1)[..., :-1]                              # [B,T,K,OWN] values t-OWN .. t-1
         return torch.cat([z[..., None], past - z[..., None]], dim=-1)
 
-    def forward(self, z):
+    def encode(self, z):
+        """[B,T,K,d]: what each channel read from the history at each launch (also the Kalman forecaster's reader)."""
         B, T, K = z.shape
         dz = torch.cat([torch.zeros_like(z[:, :1]), z[:, 1:] - z[:, :-1]], dim=1)
         pos = torch.arange(T, device=z.device)
@@ -143,7 +144,11 @@ class DistForecaster(nn.Module):
         x = ident[None, None] + self.own(self.own_values(z))                   # [B,T,K,d]
         for blk in self.qblocks:
             x = blk(x, mem, pos)
-        p = self.head(self.qnorm(x)).view(B, T, K, self.A, 4).permute(0, 1, 3, 2, 4)   # [B,T,A,K,4]
+        return self.qnorm(x)
+
+    def forward(self, z):
+        B, T, K = z.shape
+        p = self.head(self.encode(z)).view(B, T, K, self.A, 4).permute(0, 1, 3, 2, 4)   # [B,T,A,K,4]
         mu = z[:, :, None, :] + p[..., 0]                                      # residual on persistence
         w = F.softplus(p[..., 1]) + 1e-3
         eps = EPS_MAX * torch.tanh(p[..., 2] / EPS_MAX) * self.eps_free

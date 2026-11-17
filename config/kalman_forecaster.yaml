@@ -1,0 +1,38 @@
+# VENN module 2 -- POTENTIAL-WELL KALMAN FORECASTER (D-058): per channel a damped particle in a quadratic well around a
+# slow tendency, filtered causally over the launch's last `window` steps, physics read by the D-057 channel queries.
+#   python -m src.train.train_kalman_forecaster kf.obs_seed=0
+defaults:
+  - config              # inherit seed / device
+  - _self_
+
+kf:
+  hf_dir: /home/sysadmin/jlee/venn/.claude/worktrees/history-forecastor/.tmps/runs_hf   # twin_seed{s}: channels + families
+  obs_seed: 0
+  t_tr: 8000            # canonical units on [0, t_tr) (same as every module-3 prior); validation after
+  t_fit: 7750           # targets < t_fit train; [t_fit, t_tr) = held-out selection + copula fit
+  leads: 64
+  window: 512           # filter window per launch (> the longest cycle, ~300 steps; a stable filter forgets the rest)
+  physics: reader       # reader = (k, gamma, sigma, r, q) per launch from the channel-query reader | static = constant per channel
+  # --- reader (D-057 settings, F-57) ---
+  d: 64
+  layers: 3
+  query_layers: 2
+  heads: 4
+  dropout: 0.1
+  # --- optimization ---
+  steps: 4000
+  lr: 1.0e-4            # F-57: the log score is unstable at module 1's 1e-3
+  lr_static: 1.0e-2     # static physics has 43 x 5 numbers and no reader: a larger step is safe
+  weight_decay: 0.0     # physics heads are bounded already; decay would pull them to the init physics
+  grad_clip: 1.0
+  batch: 2              # history sequences per step (the reader reads each whole)
+  launches: 256         # launches filtered per sequence and step
+  max_start: 500        # sequence = z[s0 : t_fit], s0 ~ U[0, max_start)
+  eval_every: 250
+  copula_shrink: 0.1
+
+hydra:
+  run:
+    dir: ${hydra:runtime.cwd}/.tmps/runs_kf/${now:%Y%m%d_%H%M%S}
+  job:
+    chdir: true

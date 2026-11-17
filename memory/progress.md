@@ -2120,3 +2120,7 @@ marginals, channel queries (family + kernel + own past), fixed copula, 64 leads.
 lr 1e-4 / dropout 0.1 / 4000 steps trains. Seed 0: equals module 1 at leads 32-64 (RMSE 0.588 vs 0.603), behind at
 short leads (chaotic, stationary); chaotic picks a flat middle at lead 1 (δ 1.7); joint log score below the module-3
 priors (45 vs 66 at lead 1, -0.2 vs 7-13 at lead 32). Next for the user.
+2026-11-16/17: user idea = potential around the tendency + smoothing (design §20, Q1-Q4, D-058): per-channel damped
+particle in a quadratic well around a slow tendency, causal Kalman filter, physics from the D-057 reader. F-58: median
+follows the truth at short leads (lead 1 RMSE 0.330, best new model) but long leads fail (cyclic 0.64 vs module 1's 0.18
+at lead 32): one well = one frequency per channel. Proposed coupled wells. Next for the user.

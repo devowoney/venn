@@ -2125,3 +2125,28 @@ Reading: curvature of the log score grows ~1/w² as cyclic widths sharpen, so a 
   (|ε| median 0.06) but it does follow the cycle (bands figure: ε oscillates with the phase, ±0.1-0.15 at lead 8).
 - The joint log score stays below the module-3 priors (which sit on module 1's ẑ): the short-lead centre is the gap,
   not the copula or the shape. The model is the first p(ẑ) here that never reads ẑ.
+
+### F-58. Potential-well Kalman forecaster: the median follows the truth at short leads, but one well per channel cannot carry a channel past ~a quarter period (D-058 step 1, 2026-11-17)
+
+Seed 0. Runs `.tmps/runs_kf/kf_seed0` (reader physics, lr 1e-4; best held-out NLL 0.892 at step 1750, then drifts =
+overfit), `kf_static_seed0` (constant physics, 0.959), `kf_seed0_lr3e4` (collapsed again, |grad| 30: F-57's instability).
+Eval `.tmps/eval_kf/{seed0,static_seed0}/` (rmse_by_lead with D-057 dashed, bands, tendency, physics, pit, ...).
+Validation, canonical z, RMSE of the forecast mean:
+
+| lead | Kalman reader / static / D-057 / module 1 | cyclic: Kalman / module 1 | log score per ch (Kalman / D-057) | joint latent log score (Kalman; priors gauss, net) |
+|---|---|---|---|---|
+| 1 | **0.330** / 0.363 / 0.387 / 0.291 | 0.105 / 0.084 | **+0.741** / +0.724 | 44.4 (64.9, 66.1) |
+| 8 | 0.636 / 0.651 / 0.560 / 0.379 | 0.229 / 0.107 | -0.488 / -0.056 | -2.0 |
+| 32 | 0.816 / 0.831 / 0.588 / 0.603 | 0.638 / 0.179 | -0.965 / -0.362 | -20.5 (12.9, 7.2) |
+
+- The user's wish is met at short leads: at lead 8 the cyclic and noise medians trace the truth's turns with a narrow
+  band (bands_lead8). Lead 1 is the best of the new models (RMSE and log score).
+- The filter does its job: stationary √r ≈ 0.75 (wiggle read as noise), cyclic ≈ 0.03, chaotic ≈ 0.01; tendency m
+  sits near the long-term mean (drift √q ~1e-3). Physics: cyclic periods 60-300 steps, damping ratio ~0.13 (oscillate);
+  chaotic period ~30, ratio ~1.5 (relax); stationary spread over both regimes.
+- Long leads fail: cyclic error grows like a single damped sinusoid's (0.64 at lead 32 vs 0.18), noise reaches
+  climatology. One 1-D well = one frequency per channel; the channels mix several periods, and a mode's phase is spread
+  over several channels (module 1's docstring), which a per-channel well cannot read. Reading physics per launch gains
+  little (lead 1 0.363 -> 0.330, lead 32 0.831 -> 0.816).
+- Proposed next (to the user): COUPLED wells, U = ½ (y - m)ᵀ 𝐊 (y - m) over all channels (normal modes = several periods
+  per channel, phase shared across channels), still linear = exact Kalman (state 129).

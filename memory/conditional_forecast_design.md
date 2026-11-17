@@ -326,3 +326,37 @@ Evidence the assistant brought to the target question (for the record):
 - Q4 -> user 2026-11-16: **(a), all 64 leads in one model** (confirmed); copula R per lead; reported by lead. -> D-057
 - Built and run on seed 0 -> F-57 (lr had to drop to 1e-4: module 1's 1e-3 collapses under the log score). Equal to
   module 1 at long leads, behind at short leads; next step for the user.
+
+## 20. POTENTIAL around the tendency (user 2026-11-16, after the F-57 figures)
+User: "the dynamic is inside of 5-95 distribution, it is good. But what I expected was median follow truth, and the
+distribution is varying by the position. We are here to develop a novel method. I think all families have a stable
+median line, or long term range tendency. How about introducing potential? 1. if the y value is moving away from the
+tendency, potential energy increases, then the probability in the way of reducing potential energy is increasing.
+2. if dy/dt is small, potential energy is going to be unstable, to lose it."
+Assistant reading (asked to confirm): each channel = a particle in a well U(y - m(t)) around its slow tendency m(t),
+state (y, ẏ): dy = v dt, dv = -U'(y - m) dt - γ v dt + σ dW (Langevin). (1) = restoring force toward m, so the forecast
+leans toward m by position; (2) = turning point: ẏ ≈ 0 with high U -> potential turns into motion back toward m.
+p(y(t+a)) = the transition density from the current (y, ẏ): median = the particle's own path (follows the truth),
+shape changes with position, relaxes to p∞ ∝ exp(-2γU/σ²) -- the family priors as equilibria (stationary steep
+overdamped well = narrow Gaussian; cyclic underdamped, curvature ω²; chaotic flat-bottomed well = flat middle; noise
+shallow overdamped). Network learns only the physics (m(t), well shape, γ, σ) per channel from family + kernel +
+history; quadratic well = closed-form 2-D OU (exact log score). Cautions: chaotic = projection of a Lorenz-like system
+(1-D well only effective); F-53 (imposed cyclic skew pointed the wrong way) -- here the skew comes from (y, ẏ).
+- Q1 -> user 2026-11-16: **"yes, that's the idea"** (confirmed). Added: "if the forecastor only sees velocity v and
+  distance y of one point, it can be misread as a local noise dynamic. Therefore we need a smoothing strategy."
+  Constraints (assistant): the state estimate must be CAUSAL (no centred smoother); the right scale differs by family
+  (stationary wiggles = noise, chaotic spikes = dynamics -> one window cannot serve all; over-smoothing = the F-57 lag).
+- Q2 -> user 2026-11-16: **(a), Kalman filter on the same Langevin model** (confirmed); y_obs = y + noise, r vs σ
+  fitted per channel, filtered state covariance feeds the forecast width. Rejected: (b) fixed causal polynomial window,
+  (c) learned (y, v). User: "it is not for DA, right?" -> agreed: same equations, but a per-channel CAUSAL state
+  estimate from the channel's own past only; nothing external assimilated, nothing upstream corrected, no smoother.
+- Q3 -> user 2026-11-16: **(a), m = a slow third Kalman state** (confirmed): state (y, v, m), m a random walk whose
+  drift rate is fitted per channel; held in the forecast, its uncertainty grows with lead. The attention network
+  (family + kernel + history) supplies each channel's physics per launch: well shape / curvature, damping γ, noise σ, r.
+  Rejected: (b) m output directly by the network, (c) fixed long-term mean.
+- Q4 -> user 2026-11-16: **(a), quadratic well first** (confirmed): exact linear Kalman, Gaussian forecast whose centre
+  and width move with (y, v, m); non-quadratic well (cubic / quartic, particle filter) = step 2 after the figures. User:
+  "it can be a good way to integrate DA (Kalman filter) in ML". -> D-058
+- Step 1 result -> F-58: median follows the truth at short leads; long leads fail (one frequency per channel).
+- Q5 (open): next step. Assistant recommends COUPLED wells U = ½ (y - m)ᵀ 𝐊 (y - m) (normal modes, phase shared across
+  channels, still exact Kalman); alternatives: several wells per channel; the non-quadratic well (shapes, not centre).

@@ -28,9 +28,11 @@ import matplotlib.pyplot as plt                            # noqa: E402
 from src.models.dist_forecaster import FAMILIES, DistForecaster, sas_quantile, sas_score   # noqa: E402
 from src.probes.eval_history_forecaster import load_run   # noqa: E402
 from src.train.train_dist_forecaster import dist_data, targets   # noqa: E402
+from src.train.train_kalman_forecaster import build as build_kalman   # noqa: E402
 
 FAM_COL = dict(stationary="#2a78d6", cyclic="#eb6834", chaotic="#1baf7a", noise="#eda100")
 DF_COL, TWIN_COL, PERS_COL, INK, MUTED = "#2a78d6", "#eb6834", "#8c8b86", "#1a1a19", "#8c8b86"
+CMP_COL = "#e87ba4"
 PRIOR_COL = dict(gauss="#eb6834", net="#1baf7a", dramatic="#e87ba4")
 EVAL_KD = "/home/sysadmin/jlee/venn/.claude/worktrees/memory-interpreter/.tmps/eval_kd"
 
@@ -47,6 +49,10 @@ def main():
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--kind", default="sas", choices=("sas", "kalman"),
+                    help="sas = distribution forecaster (D-057) | kalman = potential-well Kalman forecaster (D-058)")
+    ap.add_argument("--compare", default=None, help="metrics.json of another eval: its curves are drawn for reference")
+    ap.add_argument("--compare_label", default="distribution forecaster (D-057)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     dev = args.device
@@ -55,15 +61,34 @@ def main():
     d = dist_data(c["hf_dir"], args.seed, int(c["t_tr"]), dev)
     z, fam = d["z"], d["fam"]
     T, K, A, t_tr = len(z), z.shape[1], int(c["leads"]), int(c["t_tr"])
-    model = DistForecaster(K, fam, d["masks"], leads=A, d=c["d"], layers=c["layers"], query_layers=c["query_layers"],
-                           heads=c["heads"], dropout=c["dropout"]).to(dev)
-    model.load_state_dict(ck["state"])
-    model.eval()
     cop = np.load(os.path.join(args.run, "copula.npz"))
     famarr = np.array(fam)
 
     # --- one causal pass over the whole record = the forecast a streaming emulator makes at every t ---------------------
-    mu, w, eps, delta = model(z[None])
+    kal = None
+    if args.kind == "sas":
+        model = DistForecaster(K, fam, d["masks"], leads=A, d=c["d"], layers=c["layers"],
+                               query_layers=c["query_layers"], heads=c["heads"], dropout=c["dropout"]).to(dev)
+        model.load_state_dict(ck["state"])
+        model.eval()
+        mu, w, eps, delta = model(z[None])
+    else:
+        # the Kalman forecast is Gaussian: sinh-arcsinh with eps = 0, delta = 1 and w = its std
+        model = build_kalman(K, fam, d["masks"], c).to(dev)
+        model.load_state_dict(ck["state"])
+        model.eval()
+        raw = model.physics(z[None])[0]
+        W = model.W
+        launches = torch.arange(W - 1, T - 1, device=dev)
+        outs = [model.forecast(z, raw, launches[i:i + 256], keep_state=True) for i in range(0, len(launches), 256)]
+        mean, var, state, Pst = (torch.cat(o) for o in zip(*outs))
+        mu = z[:, None, :].expand(T, A, K).clone()[None]               # launches before the first window: persistence
+        w = torch.ones_like(mu)
+        mu[0, launches], w[0, launches] = mean, var.sqrt()
+        eps, delta = torch.zeros_like(mu), torch.ones_like(mu)
+        phys = {k: v.cpu().numpy() for k, v in model.named(raw).items()}        # each [T,K]
+        kal = dict(launches=launches.cpu().numpy(), state=state.cpu().numpy(), Pmm=Pst[:, :, 2, 2].cpu().numpy(),
+                   phys=phys)
     tgt = targets(z[None], A)
     eta, logf = sas_score(tgt, mu, w, eps, delta)
     med = sas_quantile(torch.zeros_like(mu), mu, w, eps, delta)          # median: eta = 0
@@ -122,7 +147,7 @@ def main():
             f"{f} {rmse['df'][a - 1, j]:.3f}/{rmse['twin'][a - 1, j]:.3f}" for j, f in enumerate(FAMILIES)))
     eps_c = eps[0, t_tr - 64:T - 64].cpu().numpy()
     dl_c = delta[0, t_tr - 64:T - 64].cpu().numpy()
-    for a in (1, 32):
+    for a in ((1, 32) if kal is None else ()):
         lines.append(f"lead {a:2d} shape: cyclic |eps| median {np.median(np.abs(eps_c[:, a - 1, famarr == 'cyclic'])):.2f}, "
                      f"chaotic eps median {np.median(eps_c[:, a - 1, famarr == 'chaotic']):+.2f}, chaotic delta median "
                      f"{np.median(dl_c[:, a - 1, famarr == 'chaotic']):.2f} (10-90 % "
@@ -133,10 +158,18 @@ def main():
 
     P = dict(mu=mu[0].cpu().numpy(), w=w[0].cpu().numpy(), eps=eps[0].cpu().numpy(), delta=delta[0].cpu().numpy(),
              twin=twin[0].cpu().numpy())
-    figures(res, rmse, lscore, joint, priors, pit, P, z.cpu().numpy(), famarr, t_tr, A, args.out)
+    label = "distribution forecaster, median" if kal is None else "Kalman forecaster, mean"
+    cmp = None
+    if args.compare:
+        m = json.load(open(args.compare))
+        cmp = dict(label=args.compare_label, rmse=np.array(m["rmse"]["df"]), joint=np.array(m["joint_log_score"]),
+                   lscore=np.array(m["log_score"]))
+    figures(res, rmse, lscore, joint, priors, pit, P, z.cpu().numpy(), famarr, t_tr, A, args.out, label, cmp, kal)
+    if kal is not None:
+        kalman_figures(kal, P, z.cpu().numpy(), famarr, t_tr, args.out)
 
 
-def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out):
+def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out, label, cmp=None, kal=None):
     leads = np.arange(1, A + 1)
     cols = list(FAMILIES) + ["all"]
     # --- 1. RMSE of the median by lead, per family ---
@@ -144,7 +177,9 @@ def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out):
     for j, f in enumerate(cols):
         ax[j].plot(leads, rmse["persist"][:, j], color=PERS_COL, lw=1.5, ls=":", label="persistence")
         ax[j].plot(leads, rmse["twin"][:, j], color=TWIN_COL, lw=2, label="module 1 (deterministic)")
-        ax[j].plot(leads, rmse["df"][:, j], color=DF_COL, lw=2, label="distribution forecaster, median")
+        if cmp is not None:
+            ax[j].plot(leads, cmp["rmse"][:, j], color=CMP_COL, lw=1.5, ls="--", label=cmp["label"])
+        ax[j].plot(leads, rmse["df"][:, j], color=DF_COL, lw=2, label=label)
         ax[j].set_title(f"{f} ({int((famarr == f).sum()) if f != 'all' else len(famarr)} ch)", fontsize=10)
         ax[j].set_xlabel("lead")
         tidy(ax[j])
@@ -158,9 +193,14 @@ def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out):
     fig, ax = plt.subplots(1, 2, figsize=(12, 4))
     for j, f in enumerate(FAMILIES):
         ax[0].plot(leads, lscore[:, j], color=FAM_COL[f], lw=2, label=f)
-    ax[0].set_title("marginal log score per channel (higher = better)", fontsize=10)
+    ax[0].set_title("marginal log score per channel (higher = better)"
+                    + ("; dashed = " + cmp["label"] if cmp is not None else ""), fontsize=10)
     ax[0].legend(fontsize=8, frameon=False)
-    ax[1].plot(leads, joint, color=DF_COL, lw=2, label="distribution forecaster")
+    if cmp is not None:
+        for j, f in enumerate(FAMILIES):
+            ax[0].plot(leads, cmp["lscore"][:, j], color=FAM_COL[f], lw=1.2, ls="--")
+        ax[1].plot(leads, cmp["joint"], color=CMP_COL, lw=1.5, ls="--", label=cmp["label"])
+    ax[1].plot(leads, joint, color=DF_COL, lw=2, label=label.split(",")[0])
     for a, pv in priors.items():
         for p, v in pv.items():
             ax[1].scatter([a], [v], s=60, color=PRIOR_COL[p], edgecolor="white", zorder=3,
@@ -189,10 +229,14 @@ def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out):
     fig.tight_layout()
     fig.savefig(os.path.join(out, "pit.png"), dpi=110)
     plt.close(fig)
-    # --- 4. learned shape parameters by lead ---
     sl = slice(t_tr - A, len(z) - A)
+    if kal is not None:                                                  # Gaussian: no skew / tail weight to show
+        shape_figures = False
+    else:
+        shape_figures = True
+    # --- 4. learned shape parameters by lead ---
     fig, ax = plt.subplots(1, 3, figsize=(16, 3.8))
-    for f in FAMILIES:
+    for f in (FAMILIES if shape_figures else ()):
         sel = famarr == f
         for k, (key, x) in enumerate((("w", ax[0]), ("eps", ax[1]), ("delta", ax[2]))):
             if key == "eps" and f not in ("cyclic", "chaotic") or key == "delta" and f != "chaotic":
@@ -208,7 +252,8 @@ def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out):
     ax[1].axhline(0, color=INK, lw=0.8)
     ax[2].axhline(1, color=INK, lw=0.8)
     fig.tight_layout()
-    fig.savefig(os.path.join(out, "shape_params.png"), dpi=110)
+    if shape_figures:
+        fig.savefig(os.path.join(out, "shape_params.png"), dpi=110)
     plt.close(fig)
     # --- 5. densities on launches: one channel per family (the most extreme shape), leads 1 and 32 ---
     rng = np.random.default_rng(0)
@@ -269,6 +314,59 @@ def figures(res, rmse, lscore, joint, priors, pit, P, z, famarr, t_tr, A, out):
         fig.tight_layout()
         fig.savefig(os.path.join(out, f"bands_lead{a}.png"), dpi=110)
         plt.close(fig)
+
+
+def kalman_figures(kal, P, z, famarr, t_tr, out):
+    """What the filter reads (tendency m, filtered y) and the physics it was given, per family (D-058)."""
+    L = kal["launches"]
+    row = {int(t): i for i, t in enumerate(L)}
+    span = np.arange(t_tr, t_tr + 600)
+    ri = np.array([row[int(t)] for t in span])
+    # --- tendency: truth, filtered level y, tendency m ± 2 sd, one channel per family ---
+    fig, ax = plt.subplots(4, 1, figsize=(15, 11), sharex=True)
+    for x, f in zip(ax, FAMILIES):
+        chs = np.flatnonzero(famarr == f)
+        ch = chs[np.argmax(z[t_tr:, chs].std(0))]
+        m, sm = kal["state"][ri, ch, 2], np.sqrt(kal["Pmm"][ri, ch])
+        x.fill_between(span, m - 2 * sm, m + 2 * sm, color=FAM_COL[f], alpha=0.2, lw=0, label="tendency m ± 2 sd")
+        x.plot(span, z[span, ch], color=INK, lw=1, label="truth z")
+        x.plot(span, kal["state"][ri, ch, 0], color=FAM_COL[f], lw=1.2, ls=":", label="filtered level y")
+        x.plot(span, m, color=FAM_COL[f], lw=2.2, label="tendency m")
+        ph = {k: np.median(v[span, ch]) for k, v in kal["phys"].items()}
+        x.set_title(f"{f} ch {ch}: period 2π/√k {2 * np.pi / np.sqrt(ph['k']):.0f} steps, damping ratio "
+                    f"γ/(2√k) {ph['gamma'] / (2 * np.sqrt(ph['k'])):.2f}, noise sd √r {np.sqrt(ph['r']):.3f}, "
+                    f"tendency drift √q {np.sqrt(ph['q']):.1e} (medians)", fontsize=9, loc="left")
+        x.legend(fontsize=7, frameon=False, ncol=4, loc="upper right")
+        tidy(x)
+    ax[-1].set_xlabel("validation time (launch)")
+    fig.suptitle("What the Kalman filter reads: the slow tendency and the filtered level", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "tendency.png"), dpi=110)
+    plt.close(fig)
+    # --- physics per family over validation launches ---
+    val = np.arange(t_tr, len(z) - 1)
+    k, g = kal["phys"]["k"][val], kal["phys"]["gamma"][val]
+    q4 = [("period 2π/√k (steps)", 2 * np.pi / np.sqrt(k)), ("damping ratio γ/(2√k)", g / (2 * np.sqrt(k))),
+          ("noise sd √r", np.sqrt(kal["phys"]["r"][val])), ("kick sd σ", kal["phys"]["sigma"][val]),
+          ("tendency drift √q", np.sqrt(kal["phys"]["q"][val]))]
+    fig, ax = plt.subplots(1, len(q4), figsize=(4 * len(q4), 3.8))
+    for x, (name, v) in zip(ax, q4):
+        data = [v[:, famarr == f].ravel() for f in FAMILIES]
+        bp = x.boxplot(data, whis=(5, 95), showfliers=False, patch_artist=True, widths=0.6)
+        for b, f in zip(bp["boxes"], FAMILIES):
+            b.set(facecolor=FAM_COL[f], alpha=0.6, edgecolor=INK, lw=0.8)
+        for med in bp["medians"]:
+            med.set(color=INK, lw=1.2)
+        x.set_xticks(range(1, 5), FAMILIES, fontsize=8)
+        x.set_yscale("log")
+        x.set_title(name, fontsize=10)
+        tidy(x)
+    ax[1].axhline(1, color=INK, lw=0.8, ls=":")
+    fig.suptitle("Physics given to each channel (validation launches; box 25-75 %, whiskers 5-95 %). "
+                 "Damping ratio < 1 = oscillates, > 1 = relaxes without swinging", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "physics.png"), dpi=110)
+    plt.close(fig)
 
 
 if __name__ == "__main__":

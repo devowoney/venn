@@ -3208,3 +3208,23 @@ time). Module 2's deterministic attention forecaster is unchanged; this model re
   `src/probes/eval_dist_forecaster.py`. Runs `.tmps/runs_df/df_seed{s}`, eval `.tmps/eval_df/seed{s}/`.
 - Amended 2026-11-16 after the first runs (F-57): training uses lr 1e-4, dropout 0.1, 4000 steps -- module 1's lr 1e-3 /
   dropout 0.4 collapse under the log score. Diagnostic switches kept in the config (`shapes`, `beta_nll`), off by default.
+
+## D-058 — POTENTIAL-WELL KALMAN FORECASTER: per channel a damped particle in a quadratic well around a slow tendency, filtered causally, physics from the attention reader (module 2)
+
+**Date:** 2026-11-16. **Source:** user (design record §20, Q1-Q4 confirmed one at a time) after F-57: "median should follow
+the truth and the distribution vary by the position"; potential around the tendency; smoothing so one point is not read
+as local noise; "a good way to integrate DA (Kalman filter) in ML". Independent of module 1 (reads no ẑ).
+- Physics per live channel (canonical z, dt = 1 step), state s = (y, v, m):
+  dy = v dt;  dv = -k (y - m) dt - γ v dt + σ dW;  dm = √q dW_m;  observed z_t = y_t + ε, ε ~ N(0, r).
+  Discretized EXACTLY (matrix exponential; Van Loan for the process covariance). Well quadratic (step 1); cubic / quartic
+  wells with a particle filter = step 2, only after this step's figures.
+- Causal state estimate = Kalman filter over each launch's last W = 512 steps (diffuse start); NOT data assimilation:
+  only the channel's own past, nothing upstream corrected, no smoother.
+- Forecast at lead a: exact propagation of (s_t|t, P_t|t) -> Gaussian N(μ_a, s_a² + r) for z(t+a), a = 1..64.
+- Physics (k, γ, σ, r, q) per channel and launch from the D-057 channel-query reader (trunk + family + kernel + own past),
+  used over that launch's window. Control `physics: static` = constant learned physics per channel, no reader.
+- Loss = exact Gaussian log score at all 64 leads, targets < 7750; lr 1e-4 (F-57); held-out [7750, 8000) selection;
+  joint = fixed Gaussian copula per lead (D-057). Readout = D-057's eval (Gaussian = sinh-arcsinh with ε = 0, δ = 1) +
+  the filtered tendency m(t).
+- Code: `src/models/kalman_forecaster.py`, `src/train/train_kalman_forecaster.py`, `config/kalman_forecaster.yaml`;
+  eval `src/probes/eval_dist_forecaster.py --kind kalman`. Runs `.tmps/runs_kf/`, eval `.tmps/eval_kf/`.
