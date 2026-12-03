@@ -13,6 +13,8 @@ kf:
   leads: 64
   window: 512           # filter window per launch (> the longest cycle, ~300 steps; a stable filter forgets the rest)
   physics: reader       # reader = (k, gamma, sigma, r, q) per launch from the channel-query reader | static = constant per channel
+  friction: linear      # linear = D-058 | gauss = D-059: forecast friction gamma exp(lambda (y - m)^2), lambda from the reader
+  lambda_max: 0.5       # |lambda| bound (canonical z: at |y - m| = 3 the friction ranges over e^{+-4.5}); not tuned
   # --- reader (D-057 settings, F-57) ---
   d: 64
   layers: 3

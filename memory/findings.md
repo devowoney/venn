@@ -2125,6 +2125,13 @@ Reading: curvature of the log score grows ~1/w² as cyclic widths sharpen, so a 
   (|ε| median 0.06) but it does follow the cycle (bands figure: ε oscillates with the phase, ±0.1-0.15 at lead 8).
 - The joint log score stays below the module-3 priors (which sit on module 1's ẑ): the short-lead centre is the gap,
   not the copula or the shape. The model is the first p(ẑ) here that never reads ẑ.
+- **Addendum (2026-12-03, back to D-057, §24):** lead-8 lag measures (eval re-run, same numbers as above): median late
+  by / amplitude ratio, median over channels: cyclic 0 / 1.01, noise 1 / 0.98 (on the truth, much closer than the
+  Kalman D-058: 1 / 0.97, 4 / 0.95), stationary 8 / 0.62, chaotic "14" / 0.70. The chaotic bands (`bands_lead8.png`,
+  ch 17) show a SMOOTHED, damped median that follows the slow drift but not the spikes; the 14-step shift is a
+  best-correlation artefact of a smoothed curve on an oscillating signal, not a real 14-step delay. Module 1 (MSE)
+  follows the spikes. Candidate cause (untested): under the log score the gradient on μ is (z − μ)/w², so wide chaotic
+  channels get weak centre corrections next to narrow cyclic ones; β-NLL (`df.beta_nll`, untested at lr 1e-4) removes it.
 
 ### F-58. Potential-well Kalman forecaster: the median follows the truth at short leads, but one well per channel cannot carry a channel past ~a quarter period (D-058 step 1, 2026-11-17)
 
@@ -2150,3 +2157,48 @@ Validation, canonical z, RMSE of the forecast mean:
   little (lead 1 0.363 -> 0.330, lead 32 0.831 -> 0.816).
 - Proposed next (to the user): COUPLED wells, U = ½ (y - m)ᵀ 𝐊 (y - m) over all channels (normal modes = several periods
   per channel, phase shared across channels), still linear = exact Kalman (state 129).
+- **Addendum (2026-11-17, user: "the median is slower than truth for chaotic signal", bands_lead8):** the chaotic median
+  is not lower in frequency (mean period truth 44 -> median 41 on ch 17) but a DELAYED, SHRUNK copy of the present.
+  The filter is on time: ŷ_t matches z_t with no shift and v̂ ≈ the true velocity (ratio 0.97-1.07). The delay comes
+  from the forecast propagation. Chaotic ch 17 (the bands channel), validation:
+
+  | lead | median late by (steps, best-correlation shift) | std median / std truth | e^(-0.055 a) |
+  |---|---|---|---|
+  | 1 | 0 | 0.99 | 0.95 |
+  | 4 | 3 | 0.84 | 0.80 |
+  | 8 | 7 | 0.62 | 0.64 |
+  | 16 | 14 | 0.40 | 0.41 |
+
+  All 17 chaotic channels at lead 8: late by 5-8 steps, amplitude 0.39-0.92. Mechanism: the learned well is overdamped
+  (ch 17: period 32, γ 0.75, ζ 1.9, σ 0.24; eigen-rates -0.69 and -0.055 per step) -> the velocity is forgotten in
+  ~1.4 steps, so the median moves with the launch's motion ~1 step and then relaxes toward m at 0.055 / step: late by
+  ≈ a - 1 and shrunk by e^(-0.055 a), matching the measured ratios. Reading: a chaotic channel's next turn is not set
+  by its own (y, v); a confident underdamped swing is often wrong and the log score punishes it, so training hedges
+  (kill momentum, put the motion into σ and the band). Noise channels show the same effect, weaker (lead-8 median
+  aligns at t+2..t+5, 27-67 % of the true 8-step change); cyclic channels are on time (t+7..t+8, 83-95 %).
+  Probe scripts: session tmp only (`lag_probe.py`, `chaotic_slow.py`), not kept.
+
+### F-59. Position-dependent friction γ e^{λ (y − m)²} is learned (cyclic λ ≈ +0.44) but does not remove the chaotic lag; a small cyclic long-lead gain only (D-059, 2026-11-17)
+
+Seed 0. Run `.tmps/runs_kf/kf_lambda_seed0` (friction gauss, from scratch, lr 1e-4, 4000 steps; best held-out NLL 0.886
+at step 1750 vs D-058's 0.892, the same plateau and mild overfit after). Eval `.tmps/eval_kf/lambda_seed0/` (D-058 dashed
+on the RMSE / log-score figures); D-058 control re-evaluated with the new lag measures in `.tmps/eval_kf/seed0/`.
+Validation, canonical z:
+
+| | D-059 (λ) | D-058 (λ = 0) |
+|---|---|---|
+| RMSE lead 1 / 8 / 32 / 64 | 0.331 / 0.637 / 0.810 / 0.857 | 0.330 / 0.636 / 0.816 / 0.861 |
+| cyclic RMSE lead 32 / 64 | 0.621 / 0.694 | 0.638 / 0.702 |
+| chaotic RMSE lead 8 | 0.821 | 0.818 |
+| log score / ch, lead 1 / 32 | +0.743 / −0.934 | +0.741 / −0.965 |
+| lead-8 median: late by (steps) / amplitude ratio, chaotic | 7 / 0.61 | 7 / 0.58 |
+| same, noise / cyclic | 4 / 0.96, 1 / 0.96 | 4 / 0.95, 1 / 0.97 |
+
+- Learned λ (validation launches, median and 5–95 %): cyclic **+0.44** (+0.04..+0.47, at the +0.5 bound): free through
+  the middle, braking at the crests, as the user intended; chaotic **−0.11** (−0.31..+0.22): the OPPOSITE (more
+  friction near the tendency), damping ratio 1.47 -> 1.63 (σ 0.24 -> 0.25): the hedge is kept, if anything stronger;
+  noise +0.04, stationary ≈ 0 (wide).
+- The chaotic bands at lead 8 are indistinguishable from D-058's (`bands_lead8.png`).
+- Reading: consistent with §21's argument -- a per-channel friction law, linear or not, leaves a 2-D state (y, v) that
+  cannot time a chaotic turn, so under the log score the hedge stays optimal. The term does help the cyclic shape
+  (λ at the bound: the bound may be limiting it).

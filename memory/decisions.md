@@ -3228,3 +3228,31 @@ as local noise; "a good way to integrate DA (Kalman filter) in ML". Independent 
   the filtered tendency m(t).
 - Code: `src/models/kalman_forecaster.py`, `src/train/train_kalman_forecaster.py`, `config/kalman_forecaster.yaml`;
   eval `src/probes/eval_dist_forecaster.py --kind kalman`. Runs `.tmps/runs_kf/`, eval `.tmps/eval_kf/`.
+
+## D-059 — POSITION-DEPENDENT FRICTION in the Kalman forecaster's forecast: γ e^{λ (y − m)²}, λ from the reader (module 2)
+
+**Date:** 2026-11-17. **Status:** approved by the user and run (seed 0) -> F-59. **Source:** user (design record
+`memory/conditional_forecast_design.md` §22, after the F-58 addendum: the chaotic median is a delayed, shrunk copy of
+the present because the learned well is overdamped). The §21 idea (Lorenz-type force + ensemble + CRPS) was stopped by
+the user in favour of this single term.
+- Dynamics in the FORECAST (leads 1..64), per channel, x = y − m:
+  dv = −k x dt − γ e^{λ x²} v dt + σ dW;  dy, dm and the observation as in D-058.
+  λ > 0: little friction near the tendency (momentum kept through the middle), strong friction far from it (braking
+  and turning at the crests); λ < 0 the opposite; λ = 0 gives D-058 exactly.
+- λ per channel and launch = a 6th output of the D-057 channel-query reader (physics head), zero-initialised;
+  λ = Λ tanh(raw / Λ) with Λ = 0.5 (canonical z: at |x| = 3 the friction ranges over e^{±4.5}). Config key, not tuned.
+- Filter: UNCHANGED from D-058 (exact linear Kalman over the last W = 512 steps with plain γ) -> (x̂, P) at the launch.
+  The F-58 addendum showed the estimate is already on time; only the propagation changes.
+- Propagation, lead by lead (EKF-style): γ_a = γ e^{λ x̂²} at the current predicted mean. Mean: exact step of the
+  frozen-friction linear dynamics, x̂ ← Φ(k, γ_a, σ, q) x̂ (Van Loan, as D-058). Covariance: the step of the
+  Jacobian of the nonlinear drift, which adds ∂(−γ e^{λx²} v)/∂y = −2 λ x γ_a v (and the opposite on m) to F before
+  the matrix exponential: P ← Φ_J P Φ_Jᵀ + Q_J. Forecast z(t+a) ~ N(ŷ_a, P_yy,a + r) as D-058.
+- Loss, data, split, optimisation: as D-058 (Gaussian log score at all 64 leads, targets < 7750, lr 1e-4, 4000 steps,
+  held-out [7750, 8000) selection, fixed Gaussian copula per lead). Trained from scratch.
+- Control: the existing D-058 run `.tmps/runs_kf/kf_seed0` (λ ≡ 0, same loss, data and budget) -- no new control run.
+- Readout: D-058's eval (RMSE and log score by lead per family, PIT, bands) + λ by family and launch + the F-58
+  addendum's lag measures at lead 8 (best-correlation delay and amplitude ratio of the median vs truth, per family).
+  Success = the chaotic / noise lead-8 delay and shrinkage reduced without losing cyclic or the log score.
+- Code: `src/models/kalman_forecaster.py` (switch `friction: linear | gauss`, default linear = D-058 unchanged),
+  `src/train/train_kalman_forecaster.py`, `config/kalman_forecaster.yaml`, `src/probes/eval_dist_forecaster.py`.
+  Run `.tmps/runs_kf/kf_lambda_seed0`, eval `.tmps/eval_kf/lambda_seed0/`.

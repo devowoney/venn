@@ -2124,3 +2124,12 @@ priors (45 vs 66 at lead 1, -0.2 vs 7-13 at lead 32). Next for the user.
 particle in a quadratic well around a slow tendency, causal Kalman filter, physics from the D-057 reader. F-58: median
 follows the truth at short leads (lead 1 RMSE 0.330, best new model) but long leads fail (cyclic 0.64 vs module 1's 0.18
 at lead 32): one well = one frequency per channel. Proposed coupled wells. Next for the user.
+2026-11-17: chaotic lag explained (F-58 addendum: the lead-8 chaotic median is a delayed, shrunk copy of the present;
+filter on time, overdamped propagation, ζ ≈ 1.9). Lorenz-type force + ensemble + CRPS designed (§21 Q1–Q4), then stopped
+by the user as too complicated. User's single term instead: position-dependent friction γ e^{λ (y−m)²}, λ from the reader,
+forecast only (§22, D-059). F-59: λ learned (cyclic +0.44, chaotic −0.11) but the chaotic lag is unchanged (7 steps late,
+amplitude 0.61 vs 0.58); small cyclic long-lead gain (lead 32 0.621 vs 0.638). Method write-up:
+`memory/kalman_forecaster_method.md`. Next for the user.
+2026-12-03: user asked why the KF (uncertainty should come from the families); D-057 = family shapes but lagging centre,
+D-058 = centre but Gaussian. User: "go back to D-057" (§24). Kalman line parked (D-058/D-059 code kept, friction default
+linear; coupled wells §23 Q1 open).

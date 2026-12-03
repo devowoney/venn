@@ -37,6 +37,19 @@ PRIOR_COL = dict(gauss="#eb6834", net="#1baf7a", dramatic="#e87ba4")
 EVAL_KD = "/home/sysadmin/jlee/venn/.claude/worktrees/memory-interpreter/.tmps/eval_kd"
 
 
+def lag_measures(med, z, t_tr, a=8, shifts=range(-4, 25)):
+    """Per channel at lead a (F-58 addendum): how many steps the median is LATE (the shift s at which the forecast of
+    z(t+a) best correlates with the truth z(t+a-s)) and its amplitude against the truth's (std ratio)."""
+    t = np.arange(t_tr - a, len(z) - a - 4)                # validation launches; every shifted truth stays in range
+    late, amp = [], []
+    for ch in range(z.shape[1]):
+        f = med[t, a - 1, ch]
+        cs = [np.corrcoef(f, z[t + a - s, ch])[0, 1] for s in shifts]
+        late.append(list(shifts)[int(np.nanargmax(cs))])
+        amp.append(f.std() / z[t + a, ch].std())
+    return np.array(late), np.array(amp)
+
+
 def tidy(ax):
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(alpha=0.25, lw=0.6)
@@ -135,6 +148,8 @@ def main():
         priors = {a: {p: m[f"lead{a}_{p}"]["latent_log_score"] for p in ("gauss", "net", "dramatic")
                       if f"lead{a}_{p}" in m} for a in (1, 32)}
         res["module3_priors_latent_log_score"] = priors
+    late, amp = lag_measures(med[0].cpu().numpy(), z.cpu().numpy(), t_tr)
+    res["lead8_late_steps"], res["lead8_amplitude_ratio"] = late.tolist(), amp.tolist()
     json.dump(res, open(os.path.join(args.out, "metrics.json"), "w"), indent=2)
 
     lines = [f"seed {args.seed}, validation targets [{t_tr}, {T}), canonical z units"]
@@ -145,6 +160,8 @@ def main():
                      + (" | priors " + ", ".join(f"{p} {v:.1f}" for p, v in priors[a].items()) if a in priors else ""))
         lines.append("         per family RMSE df/twin: " + ", ".join(
             f"{f} {rmse['df'][a - 1, j]:.3f}/{rmse['twin'][a - 1, j]:.3f}" for j, f in enumerate(FAMILIES)))
+    lines.append("lead  8 median vs truth, per family: late by (steps, median over channels) / amplitude ratio: " + ", ".join(
+        f"{f} {np.median(late[famarr == f]):.0f} / {np.median(amp[famarr == f]):.2f}" for f in FAMILIES))
     eps_c = eps[0, t_tr - 64:T - 64].cpu().numpy()
     dl_c = delta[0, t_tr - 64:T - 64].cpu().numpy()
     for a in ((1, 32) if kal is None else ()):
@@ -349,6 +366,8 @@ def kalman_figures(kal, P, z, famarr, t_tr, out):
     q4 = [("period 2π/√k (steps)", 2 * np.pi / np.sqrt(k)), ("damping ratio γ/(2√k)", g / (2 * np.sqrt(k))),
           ("noise sd √r", np.sqrt(kal["phys"]["r"][val])), ("kick sd σ", kal["phys"]["sigma"][val]),
           ("tendency drift √q", np.sqrt(kal["phys"]["q"][val]))]
+    if "lam" in kal["phys"]:                               # D-059: > 0 = free through the middle, braking at the crests
+        q4.append(("friction exponent λ", kal["phys"]["lam"][val]))
     fig, ax = plt.subplots(1, len(q4), figsize=(4 * len(q4), 3.8))
     for x, (name, v) in zip(ax, q4):
         data = [v[:, famarr == f].ravel() for f in FAMILIES]
@@ -358,7 +377,10 @@ def kalman_figures(kal, P, z, famarr, t_tr, out):
         for med in bp["medians"]:
             med.set(color=INK, lw=1.2)
         x.set_xticks(range(1, 5), FAMILIES, fontsize=8)
-        x.set_yscale("log")
+        if name.startswith("friction"):
+            x.axhline(0, color=INK, lw=0.8, ls=":")
+        else:
+            x.set_yscale("log")
         x.set_title(name, fontsize=10)
         tidy(x)
     ax[1].axhline(1, color=INK, lw=0.8, ls=":")

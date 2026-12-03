@@ -358,5 +358,103 @@ history; quadratic well = closed-form 2-D OU (exact log score). Cautions: chaoti
   and width move with (y, v, m); non-quadratic well (cubic / quartic, particle filter) = step 2 after the figures. User:
   "it can be a good way to integrate DA (Kalman filter) in ML". -> D-058
 - Step 1 result -> F-58: median follows the truth at short leads; long leads fail (one frequency per channel).
-- Q5 (open): next step. Assistant recommends COUPLED wells U = ½ (y - m)ᵀ 𝐊 (y - m) (normal modes, phase shared across
-  channels, still exact Kalman); alternatives: several wells per channel; the non-quadratic well (shapes, not centre).
+- Q5 -> superseded by §21 (2026-11-17). First proposal was COUPLED wells U = ½ (y - m)ᵀ 𝐊 (y - m) (normal modes, phase
+  shared across channels, still exact Kalman); alternatives: several wells per channel; the non-quadratic well.
+
+## 21. Learned NON-POTENTIAL, NONLINEAR force + ensemble filter (user 2026-11-17)
+Trigger (F-58 addendum): the chaotic median is a delayed (≈ lead − 1 steps), shrunk copy of the present. The learned
+well is overdamped (ζ ≈ 1.9), so training hedges because a channel's own (y, v) cannot time a chaotic turn.
+Assistant's argument for what any fix must have:
+- A 2-D state (y, v) per channel cannot be chaotic (Poincaré–Bendixson), whatever the well's shape. So the per-channel
+  non-quadratic well (D-058 step 2) cannot remove the lag.
+- Linear dynamics, coupled or not, cannot be chaotic. Coupled linear wells should fix the cyclic / noise long leads but
+  not the chaotic lag.
+- A damped potential (gradient) system, even nonlinear and coupled, only loses energy, so it settles. Chaos needs a
+  circulating (non-gradient) force.
+- The information exists: module 1 reaches chaotic RMSE 0.373 at lead 8 vs about 0.85 for D-058.
+Proposal: keep the well, the tendency and the filtered state, and add a learned force over all channels:
+  dv_i = [−k_i (y_i − m_i) − γ_i v_i + f_θ(y, v, m of all channels, context)_i] dt + σ_i dW,
+  f_θ initialised at zero (= D-058), propagated with an ensemble Kalman filter (or EKF); the median and band come from
+  the members. Risk: f_θ takes over and the model becomes module 1 plus noise. Check: size of the f_θ force vs the well
+  force per family.
+- User 2026-11-17: **"Let's try to make learned non-potential, nonlinear force first"** (chosen over coupled linear
+  wells, which stay the alternative).
+- Q1 -> user 2026-11-17: the EXISTING attention reader estimates the nonlinear parameters too (user: "why don't we make
+  the existing attention model estimate non-linear parameter too?"), not a separate f_θ network evaluated at every
+  step. Formula: **(i), Lorenz-type quadratic** (confirmed): shared coordinates s = Wᵀ x (x = y − m, M ≈ 3–8; channel
+  i's loading w_i from the reader), force_i = −k_i x_i − γ_i v_i + Σ_n a_in s_n + Σ_{n≤m} b_inm s_n s_m. The
+  coefficients come per channel and launch from the reader, about 5 + 3M + M(M+1)/2 numbers (20 at M = 3).
+  Quadratic part constrained to conserve energy (Schlegel & Noack 2015) so friction keeps trajectories bounded;
+  sparsity penalty on a, b (SINDy-style). Rejected: (ii) per-channel polynomial well (2-D state, cannot be chaotic),
+  (iii) a larger formula (cubic, more coordinates; possible later step if (i) is not enough). The assistant's first
+  options (a) joint network, (b) per-channel network + summary, (c) attention at every step were all dropped.
+- Q2 -> user 2026-11-17: **(a), linear filter + nonlinear ensemble forecast** (confirmed). The per-channel exact
+  Kalman filter over W = 512 is unchanged and gives (ŷ, v̂, m̂) and P at the launch (F-58 addendum: estimation is
+  already on time; the lag is in propagation). N ≈ 32 members drawn from N(x̂, P), carried 64 steps forward by the
+  exact linear step (Φ, Q) plus the Lorenz-type force; median and band read from the members. The filter treats the
+  nonlinear force as part of σ. Cost about today's (~2 h for 4000 steps). Rejected for now: (b) ensemble KF over the
+  whole window (consistent; estimated 3–10× the cost, unmeasured; step 2 if (a) works), (c) extended KF (Gaussian,
+  linearised, ~20 GB of covariance memory to backpropagate).
+- Q3 -> user 2026-11-17: **(a), ensemble CRPS per channel and lead** (confirmed), fair (unbiased) estimator, members
+  reparameterised (x̂ + chol(P) ε, kicks σ ε) so gradients reach the reader; plus the sparsity penalty on a, b
+  (energy conservation is built into the formula). Watch the held-out PIT for F-37's too-narrow failure. Eval also
+  reports the Gaussian log score of the ensemble (mean, variance) and D-058's closed-form CRPS, for comparison.
+  Rejected: (b) Gaussian log score on the ensemble mean / variance (discards the non-Gaussian shape), (c) kernel-density
+  log score (noisy at 32 members, bandwidth choice).
+- Q4 -> user 2026-11-17: **(b), from scratch + control run** (confirmed). New model from scratch, and a control with the
+  nonlinear force off (linear D-058 physics, same CRPS loss, same budget), so a chaotic-lag gain can be credited to the
+  force and not to the CRPS switch. Two runs in parallel on separate GPUs (~2 h each). The shared-coordinate loadings W
+  start small and random; the force coefficients start at zero (all zero = a saddle with no gradient). Rejected:
+  (a) warm start from the whole D-058 run (inherits the log-score hedge, ζ ≈ 1.9), (c) warm start of the reader only
+  (less clean attribution).
+- Q1 amendment (open, raised by the assistant 2026-11-17 while drafting D-059): the energy-conservation constraint
+  stated in Q1 (Schlegel & Noack: Σ_n s_n B_n(s, s) = 0) is for FIRST-order systems ṡ = B(s, s). In this
+  SECOND-order (particle) model a force on v that depends on s alone does work vᵀ f(s), which no constraint on the
+  coefficients can make zero for all v, so Q1's formula is not energy-conserving. Proposed correction: the quadratic part
+  becomes a GYROSCOPIC (magnetic, Lorentz-force type) force f = W A(s) Wᵀ v with A(s) = Σ_n s_n A_n, A_n antisymmetric
+  M × M: quadratic (s · v), non-potential, and it does no work (uᵀ A u = 0 with u = Wᵀ v), so friction keeps the
+  motion bounded exactly. A particle in a potential well with a non-uniform magnetic-type field is non-integrable, so
+  chaos remains possible. The linear term a dropped (the per-channel well is the linear part).
+- **STOPPED by the user 2026-11-17:** "Let's stop this idea here. I don't want to complicate the problem any longer. If
+  we should add non-linear velocity behaviour, I'd choose to add `e^{λ}` term and estimate λ from attention model."
+  No D-059 written, no code. Q1–Q4 above stay as the record of the discussion only. Next: the user's e^{λ} term
+  (§22, form to be confirmed).
+
+## 22. Position-dependent friction γ e^{λ (y − m)²} (user 2026-11-17)
+User: "If we should add non-linear velocity behaviour, I'd choose to add `e^{λ}` term and estimate λ from attention
+model." Of three readings offered (velocity factor e^{λ}, position-dependent friction, spread growth e^{λ a}), the user
+chose **(2), position-dependent friction**:
+  dv = −k (y − m) dt − γ e^{λ (y − m)²} v dt + σ dW,   λ per channel and launch from the reader (6th physics output).
+  λ = 0 gives D-058 exactly (zero-initialised head).
+Meaning: λ > 0 = little friction near the tendency (the particle keeps its momentum through the middle) and strong
+friction far from it (it brakes and turns at the crests); λ < 0 = the opposite.
+Assistant note: it is still one channel with a 2-D state (y, v), so it can change the SHAPE of the motion (fast
+crossings, slow turns) but cannot time a chaotic turn from other channels (§21).
+Consequence: the dynamics are no longer linear, so the exact Kalman filter / propagation no longer applies as is.
+- Q1 (open): how the filter and the forecast handle the nonlinear friction.
+- Q1 -> user 2026-11-17: **(a), linear filter + nonlinear forecast** (confirmed). The 512-step filter is D-058's
+  (plain γ); only the 64-lead propagation uses γ e^{λ (ŷ − m̂)²} at the current predicted state, with the mean and
+  variance carried forward EKF-style (Gaussian forecast, Gaussian log score unchanged). Rejected: (b) EKF over the window
+  too (several times the cost), (c) small fixed time steps (approximate, unstable at large γ). -> D-059 drafted for
+  the user's approval before any code.
+- User 2026-11-17: "yes go ahead" -> D-059 coded and run on seed 0 -> F-59: λ learned (cyclic +0.44, near the bound;
+  chaotic −0.11), chaotic lag unchanged, small cyclic long-lead gain. Next step for the user.
+
+## 23. Coupled linear wells for the long leads (user 2026-11-17)
+User: "reset the config. let's handle non-linear dynamic afterward. Now apply 32 lead solution" -> "coupled linear part
+for 32lead solution. But what is the idea?" Config default is D-058 (`friction: linear`; the D-059 switch kept, off).
+Target: F-58's long-lead failure (cyclic RMSE 0.64 at lead 32 vs module 1's 0.18; noise at climatology): one 1-D well =
+one frequency per channel, and a mode's phase is spread over several channels.
+Force on channel i: −k_i x_i − Σ_j C_ij x_j (x = y − m), friction per channel; one joint Kalman filter (state 3K).
+- Q1 (open): how C is built. Assistant recommends (a) shared hubs C = U Uᵀ, U [K, M ≈ 4] from the reader per launch
+  (symmetric positive -> still a potential, stable, U = 0 = D-058); (b) one fixed learned matrix; (c) full per launch.
+- Q1 not answered: the user (2026-12-03) asked for the current direction ("why KF then? the uncertainty is from each
+  families"). Assistant's account: D-057 gave the family-shaped uncertainty but a lagging centre; D-058 (KF) came in for
+  the centre (user's potential + smoothing idea) and dropped the family shapes (Gaussian for every family).
+
+## 24. Back to D-057 (user 2026-12-03)
+User: **"go back to D-057."** The distribution forecaster (sinh-arcsinh, family-shaped uncertainty, channel queries) is
+again the working model of module 2. The Kalman line (D-058, D-059, §20–§23) is PARKED: code, runs and records kept,
+the coupled-wells Q1 left open. Known D-057 weakness (F-57): the short-lead centre (chaotic lead 8 RMSE 0.715 vs
+module 1's 0.373; stationary worse at every lead). First step: the F-58-addendum lag measures on D-057 (is its
+short-lead centre the same log-score hedge?).

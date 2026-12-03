@@ -6,6 +6,7 @@ Output (Hydra run dir .tmps/runs_kf/<stamp>/): model.pt (best held-out checkpoin
 the held-out normal scores, shrunk), metrics.json, tb/.
 Run:  python -m src.train.train_kalman_forecaster kf.obs_seed=0                 # physics read per launch
       python -m src.train.train_kalman_forecaster kf.physics=static            # control: constant physics per channel
+      python -m src.train.train_kalman_forecaster kf.friction=gauss            # D-059: friction gamma exp(lambda (y-m)^2)
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ def gauss_logpdf(y, mean, var):
 def build(K, fam, masks, c) -> KalmanForecaster:
     return KalmanForecaster(K, fam, masks, leads=int(c["leads"]), window=int(c["window"]), physics=str(c["physics"]),
                             d=int(c["d"]), layers=int(c["layers"]), query_layers=int(c["query_layers"]),
-                            heads=int(c["heads"]), dropout=float(c["dropout"]))
+                            heads=int(c["heads"]), dropout=float(c["dropout"]),
+                            friction=str(c.get("friction", "linear")), lambda_max=float(c.get("lambda_max", 0.5)))
 
 
 @torch.no_grad()
@@ -72,7 +74,7 @@ def main(cfg: DictConfig) -> None:
     model = build(K, fam, d["masks"], c).to(device)
     famidx = torch.as_tensor([FAMILIES.index(f) for f in fam], device=device)
     print(f"[kf] {K} live channels (" + " / ".join(f"{f} {fam.count(f)}" for f in FAMILIES) + f"), physics "
-          f"{c.physics}, window {W}, {sum(p.numel() for p in model.parameters()):,} params", flush=True)
+          f"{c.physics}, friction {c.friction}, window {W}, {sum(p.numel() for p in model.parameters()):,} params", flush=True)
     groups = [dict(params=[model.base], lr=float(c.lr_static) if c.physics == "static" else float(c.lr))]
     if c.physics == "reader":
         groups.append(dict(params=[p for n, p in model.named_parameters() if n != "base"], lr=float(c.lr)))
@@ -128,7 +130,7 @@ def main(cfg: DictConfig) -> None:
     np.savez("copula.npz", R=R, chol=np.linalg.cholesky(R), shrink=s, n=eta.shape[1])
     torch.save(dict(state=best_state, masks=d["masks"].cpu(), fam=fam, channels=d["channels"], mu=d["mu"], sd=d["sd"],
                     encoder_run=d["enc"], twin=d["twin"], cfg=OmegaConf.to_container(c, resolve=True),
-                    phys_names=list(NAMES)), "model.pt")
+                    phys_names=list(NAMES) + (["lam"] if model.friction == "gauss" else [])), "model.pt")
     json.dump(dict(best_held_out_nll=best, history=hist), open("metrics.json", "w"), indent=2)
     print(f"[kf] done, best held-out nll {best:.4f}. run dir: {os.getcwd()}")
 
