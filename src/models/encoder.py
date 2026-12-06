@@ -1,8 +1,9 @@
 """Selection-mask encoder (v0, D-015 as revised 2026-08-26).
 
 Soft-binary masks `sigmoid(logit/temp)` over the full (V,H,W) volume. `temp` is annealed toward
-hard-binary by the training loop. Straight-through binary and the per-layer domain are deferred
-upgrade paths.
+hard-binary by the training loop. `binary="ste"` (QG, user 2026-12-04) makes the masks truly binary:
+the forward pass uses sigmoid > 0.5, the gradient is the soft sigmoid's (straight-through). The
+per-layer domain is a deferred upgrade path.
 
 Kernel semantics (D-013): each mask is a spatial sensor footprint at some scale/resolution;
 masks may overlap and need NOT be orthogonal. The COLLECTION of channels is the encoding.
@@ -62,10 +63,17 @@ class SelectionEncoder(nn.Module):
     def __init__(self, K: int, V: int, H: int, W: int, temp: float = 1.0, norm: str = "none",
                  init: str = "multiscale", init_std: float = 1.5,
                  sigma_min: float = 1.0, sigma_max: float = 16.0, signed: bool = False,
-                 generator: torch.Generator | None = None):
+                 binary: str = "soft", generator: torch.Generator | None = None):
         super().__init__()
         self.temp = temp
         self.signed = signed
+        # "soft": the sigmoid itself is the mask (D-015). "ste": the eye IS a set of cells (0/1); the
+        # sigmoid only carries the gradient, so cells near the 0.5 edge can still switch in or out.
+        # "ternary" (user test 2026-12-04): each cell counts +1, 0 or -1 (tanh rounded at +-0.5, straight-through), so
+        # an eye can read a DIFFERENCE between regions; breaks the non-negative rule of D-005 on purpose, a test only.
+        if binary not in ("soft", "ste", "ternary"):
+            raise ValueError(f"unknown binary mode: {binary}")
+        self.binary = binary
         # normalization of s_i: "none" (whitening owns the scale -- default, D-015 rev),
         # "sqrt" (divide by sqrt soft-count), "softcount" (divide by soft-count -- scale-invariant,
         # makes unit-variance whitening UNREACHABLE; kept only for ablation).
@@ -88,9 +96,17 @@ class SelectionEncoder(nn.Module):
         tests whether the residual channel correlation is imposed by non-negativity, since a
         non-negative sensor can never cancel a shared positive large-scale mode.
         """
+        if self.binary == "ternary":
+            soft = torch.tanh(self.logits / self.temp)
+            hard = torch.sign(soft) * (soft.abs() > 0.5).to(soft.dtype)
+            return hard + soft - soft.detach()               # value = -1/0/+1, gradient = tanh's
         if self.signed:
             return torch.tanh(self.logits / self.temp)
-        return torch.sigmoid(self.logits / self.temp)
+        soft = torch.sigmoid(self.logits / self.temp)
+        if self.binary == "ste":
+            hard = (soft > 0.5).to(soft.dtype)
+            return hard + soft - soft.detach()               # value = hard 0/1, gradient = soft
+        return soft
 
     def soft_count(self) -> torch.Tensor:
         """Effective number of selected cells per channel [K]."""

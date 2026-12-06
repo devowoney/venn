@@ -6,6 +6,15 @@
 
 ## Status
 
+- **QG testbed track (2026-12-03, branch `qg-testbed`, D-060):** paper = Option 1 (ML venue); move from the synthetic
+  modal field to ONE forced, inhomogeneous QG configuration (published data: Shevchenko double gyre, Zenodo 10722741);
+  truth held out for metrics only; uncertainty from data only; no flow-dependent eyes.
+  - [ ] Archives downloaded into `.tmps/qg_data/` (Zenodo blocked from this server — user to fetch)
+  - [ ] Inspect variables / layers / output interval / length; choose the two field variables and the grid
+  - [ ] Decide the train / validation / truth split with the user
+  - [ ] Loader → `field[time, 2, H, W]`; run the CURRENT configuration unchanged; figures; decide next step
+  - [ ] After QG: discuss the disputed theory points 1–2 (F-4, F-25)
+
 - **Frontal-cortex track (2026-10-01, branch `memory-intepreter`, D-033, SOP 05):** module 3 = frontal decoder maps the
   hippocampus's latent forecast to the field. v0 built (linear ridge, lags [0]) and scored on M=10/K=16: field R²/C
   .99 (h1) / .96 (h8) / .84 (h64); decoding loss ~0.007, the rest is the hippocampus.

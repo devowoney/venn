@@ -24,6 +24,7 @@ from omegaconf import DictConfig, OmegaConf               # noqa: E402
 from torch.utils.tensorboard import SummaryWriter         # noqa: E402
 
 from src.data.synthetic import GenConfig, generate_field, normalize_input  # noqa: E402
+from src.data.qg import load_qg_field                       # noqa: E402
 from src.models.encoder import SelectionEncoder            # noqa: E402
 from src.train.spectral import (FAMILY_ROLE, band_plan, flat_ratio, level_term,  # noqa: E402
                                memory_term, rung_roles, soft_family_terms, spectral_terms,
@@ -42,9 +43,17 @@ def main(cfg: DictConfig) -> None:
     torch.manual_seed(cfg.seed)
     device = cfg.device if (cfg.device != "cuda" or torch.cuda.is_available()) else "cpu"
 
-    # --- data (hidden-truth generator) ------------------------------------------------------
-    gen_cfg = GenConfig(**OmegaConf.to_container(cfg.data, resolve=True))
-    field_np, truth = generate_field(gen_cfg, seed=cfg.seed)
+    # --- data -----------------------------------------------------------------------------------
+    # `data.source` (D-060): synthetic = the hidden-truth generator (default, unchanged); qg = the published QG
+    # double gyre (src/data/qg.py). QG has no hidden-mode answer key, so every truth-based diagnostic below is
+    # skipped for it (empty arrays in artifacts.npz) -- the QG truth is the held-out time slice, not modes.
+    source = str(cfg.data.get("source", "synthetic"))
+    if source == "qg":
+        field_np, truth = load_qg_field(cfg.data.get("qg_path")), None
+    else:
+        gen_cfg = GenConfig(**{k: v for k, v in OmegaConf.to_container(cfg.data, resolve=True).items()
+                               if k not in ("source", "qg_path")})
+        field_np, truth = generate_field(gen_cfg, seed=cfg.seed)
     T = field_np.shape[0]
     # time split (SOP 02, D-030): the observer learns only from the PAST [0, t_fit). null = full record.
     # The final S is still encoded over all of T, so module 2 can be scored on days never seen here.
@@ -54,17 +63,19 @@ def main(cfg: DictConfig) -> None:
     field = torch.from_numpy(field_np).to(device)          # [T,V,H,W]
     T, V, H, W = field.shape
     field_fit = field[:t_fit]                              # [t_fit,V,H,W] the only data that trains
-    fams = [m["family"] for m in truth["modes"]]
-
     # --- model / optim ----------------------------------------------------------------------
     K = int(cfg.model.K)
-    truth_amp = np.stack([m["amp"] for m in truth["modes"]])     # [n_modes,T] hidden answer key
-    truth_phi = np.stack([m["phi"] for m in truth["modes"]])     # [n_modes,H,W]
-    truth_scale = np.array([m["scale"] for m in truth["modes"]])
+    if truth is not None:
+        fams = [m["family"] for m in truth["modes"]]
+        truth_amp = np.stack([m["amp"] for m in truth["modes"]])     # [n_modes,T] hidden answer key
+        truth_phi = np.stack([m["phi"] for m in truth["modes"]])     # [n_modes,H,W]
+        truth_scale = np.array([m["scale"] for m in truth["modes"]])
+    else:                                                            # QG: no hidden modes (see above)
+        fams, truth_amp, truth_phi, truth_scale = [], np.zeros((0, T)), np.zeros((0, H, W)), np.zeros(0)
     enc = SelectionEncoder(K=K, V=V, H=H, W=W, temp=cfg.model.temp0, norm=cfg.model.norm,
                            init=cfg.model.init, init_std=cfg.model.init_std,
                            sigma_min=cfg.model.sigma_min, sigma_max=cfg.model.sigma_max,
-                           signed=bool(cfg.model.signed),
+                           signed=bool(cfg.model.signed), binary=str(cfg.model.get("binary", "soft")),
                            generator=torch.Generator().manual_seed(cfg.seed)).to(device)
     opt = torch.optim.Adam(enc.parameters(), lr=cfg.train.lr)
     eye = torch.eye(K, device=device)
@@ -75,6 +86,12 @@ def main(cfg: DictConfig) -> None:
     # a probe can ask whether the eye STOPS moving over training time (North Star 2026-09-30).
     snap_every = int(cfg.train.get("snap_every") or 0)
     snaps, snap_steps = [], []
+    # train-until-stable (user 2026-12-04, QG one-batch): every `stop_every` steps compare the 0/1 masks with the
+    # last check; stop once every eye has flipped at most `stop_change` of its cells for `stop_patience` checks in a
+    # row. `max_steps` becomes a cap. null = off (fixed number of steps, as before).
+    stop_change = cfg.train.get("stop_change")
+    stop_every, stop_patience = int(cfg.train.get("stop_every", 250)), int(cfg.train.get("stop_patience", 8))
+    prev_hard, n_stable, stopped = None, 0, False
 
     with torch.no_grad():                                  # untrained reference (D-013 baseline)
         masks_init = enc.masks().cpu().numpy()
@@ -163,16 +180,43 @@ def main(cfg: DictConfig) -> None:
     for step in range(steps):
         enc.temp = _anneal(step, steps, cfg.model.temp0, cfg.model.temp1)
 
-        idx = torch.randint(0, t_fit - 1, (B,), generator=g)   # consecutive-pair starts
+        # pair starts. `train.slow_lag` (D-060 B2a): the slowness pair is (t, t+lag). 1 = the original consecutive
+        # pair. On QG at 4 h a lag-1 pair changes by < 1e-4 of the channel's variance everywhere, so the term could
+        # not tell eyes apart; 12 steps = 2 days restores a contrast (jet vs quiet cells ~4x).
+        lag = int(cfg.train.get("slow_lag", 1))
+        mode = str(cfg.train.get("batch_mode", "random"))
+        if mode == "trajectory":
+            # ONE WHOLE TRAJECTORY per step (user rule, 2026-12-04): every training snapshot from a start t0 to the end
+            # of training, in time order, nothing sampled or mixed. Robustness comes only from varying the START:
+            # t0 is drawn per step in [0, traj_t0_max) snapshots, so a trajectory is never shorter than
+            # t_fit - traj_t0_max. All terms (decorrelation, coverage, energy, size) are computed over that trajectory,
+            # slowness over all its (t, t+lag) pairs.
+            t0_max = int(cfg.train.get("traj_t0_max", 0))
+            t0 = int(torch.randint(0, max(t0_max, 1), (1,), generator=g))
+            idx = torch.arange(t0, t_fit - lag)
+        elif mode == "stream":
+            # STREAMING in time order (user's design D-011, restored for QG 2026-12-04): the batch is ONE stretch of
+            # time -- B snapshots `stream_stride` apart (6 = one per day -> 128 days) -- and the stretch moves forward
+            # by `stream_advance` snapshots per step, wrapping to the start of training for the next pass. Random
+            # batches (the D-015 default) let every step see moments from the whole record at once; F-61/F-62
+            # measured that the eyes then share the training record out in TIME (one episode each).
+            stride, adv = int(cfg.train.get("stream_stride", 6)), int(cfg.train.get("stream_advance", 1))
+            span = (B - 1) * stride + lag                         # last pair partner must stay inside training
+            n_start = t_fit - span                                # number of distinct window starts
+            start = (step * adv) % n_start
+            idx = start + stride * torch.arange(B)
+        else:
+            idx = torch.randint(0, t_fit - lag, (B,), generator=g)
         xb = field_fit[idx]                                # [B,V,H,W]
-        xb1 = field_fit[idx + 1]                           # [B,V,H,W]
+        xb1 = field_fit[idx + lag]                         # [B,V,H,W]
         s_t = enc(xb)                                       # [B,K]
         s_tp1 = enc(xb1)                                    # [B,K]
 
         # batch covariance of centered s_t (raw) -- used by all modes
         mu = s_t.mean(dim=0, keepdim=True)                 # [1,K]
         sc = s_t - mu                                      # [B,K]
-        cov = (sc.T @ sc) / (B - 1)                        # [K,K]
+        nb = s_t.shape[0]                                  # actual batch length (a whole trajectory varies per step)
+        cov = (sc.T @ sc) / (nb - 1)                       # [K,K]
         cond = 1.0
 
         # DIFFERENTIABLE per-channel normalization. The scale factors must NOT be detached: a
@@ -231,6 +275,12 @@ def main(cfg: DictConfig) -> None:
             e_ch = (mu[0] ** 2 + torch.diagonal(cov)) / cnt ** 2
         l_energy = (((torch.relu(1.0 - e_ch / e_ref) ** 2) * w_dyn).sum()
                     / w_dyn.sum().clamp_min(1e-6))       # flat rungs exempt (D-025)
+        if str(cfg.train.get("energy_mode", "floor")) == "reward":
+            # QG (user 2026-12-04): no shape term; each eye should FOLLOW the high-variance region. The floor above
+            # goes silent once met (F-62), so here the energy density is rewarded without a ceiling: -log(e/e_ref)
+            # keeps pulling every eye toward cells that vary strongly and together. Bounded for binary masks
+            # (a single cell's variance is the most a set can reach).
+            l_energy = -((torch.log((e_ch / e_ref).clamp_min(1e-12)) * w_dyn).sum() / w_dyn.sum().clamp_min(1e-6))
         if cfg.train.lambda_energy:
             loss = loss + cfg.train.lambda_energy * l_energy
         if step == 0 and moment2:   # D-037: how strong the second-moment terms are at init, against L_white (D-019)
@@ -257,13 +307,13 @@ def main(cfg: DictConfig) -> None:
         # penalizes redundancy: a duplicate channel buys no reduction, so its gradient points at
         # whatever residual is still unexplained.
         if cfg.train.lambda_recon:
-            X = xb.reshape(B, -1) - cell_mean                                 # [B,N]
+            X = xb.reshape(nb, -1) - cell_mean                                 # [B,N]
             # decode from STANDARDIZED channels: with raw s (variance ~1e6) the normal-equation
             # matrix has entries ~1e9, `recon_ridge` is negligible against it, and with channels
             # still correlated at ~0.99 the solve is near-singular -> garbage gradients that swamp
             # every other term at any lambda. Standardizing puts G on a unit scale (D-019).
-            S1 = torch.cat([torch.ones(B, 1, device=device), sc * inv], dim=1)  # [B,K+1]
-            G = S1.T @ S1 + cfg.train.recon_ridge * B * torch.eye(K + 1, device=device)
+            S1 = torch.cat([torch.ones(nb, 1, device=device), sc * inv], dim=1)  # [B,K+1]
+            G = S1.T @ S1 + cfg.train.recon_ridge * nb * torch.eye(K + 1, device=device)
             Wd = torch.linalg.solve(G, S1.T @ X)                              # [K+1,N]
             l_recon = ((X - S1 @ Wd) ** 2).mean() / x_ref
             loss = loss + cfg.train.lambda_recon * l_recon
@@ -378,12 +428,54 @@ def main(cfg: DictConfig) -> None:
             l_band = l_line = l_mem = l_level = l_struct = torch.zeros((), device=device)
             sp_diag, rho_lag, r_flat, struct_sh = None, None, None, None
 
+        # --- gradient report (D-019 convention, D-060 B2d): how hard each term pulls on the masks at init -------
+        # Each term's gradient norm w.r.t. the mask logits, UNWEIGHTED, next to the decorrelation term's (the
+        # reference scale). On a new field the old weights may let one term dominate or vanish; comparing these
+        # ratios with the accepted run's ratios gives weights that keep each term's relative pull unchanged.
+        # `grad_report_only` stops here, before any update: a measurement, not training.
+        if step == 0 and cfg.train.get("grad_report", False):
+            terms = {"slow": l_slow, "white": l_white, "var": l_var, "energy": l_energy,
+                     "size": l_size, "recon": l_recon}
+            rep = {}
+            for nm, term in terms.items():
+                gt = torch.autograd.grad(term, enc.logits, retain_graph=True, allow_unused=True)[0]
+                rep[nm] = float(gt.norm()) if gt is not None else 0.0
+            lam = {"slow": cfg.train.lambda_slow, "white": cfg.train.lambda_white, "var": cfg.train.lambda_var,
+                   "energy": cfg.train.lambda_energy, "size": cfg.train.lambda_size, "recon": cfg.train.lambda_recon}
+            print("[grad_report] term | |g| unweighted | lambda | lambda*|g| / |g_white|")
+            for nm in terms:
+                print(f"[grad_report] {nm:6s} | {rep[nm]:.3e} | {float(lam[nm]):g} | "
+                      f"{float(lam[nm]) * rep[nm] / max(rep['white'], 1e-30):.3f}")
+            print(f"[grad_report] e/e_ref at init [{float((e_ch / e_ref).min()):.3f}, {float((e_ch / e_ref).max()):.3f}]"
+                  f" | mask cells [{float(cnt.min()):.0f}, {float(cnt.max()):.0f}]")
+            with open("grad_report.json", "w") as f:
+                json.dump(dict(grad=rep, lam={k: float(v) for k, v in lam.items()},
+                               e_over_eref=(e_ch / e_ref).tolist(), cells=cnt.tolist()), f, indent=2)
+            if cfg.train.get("grad_report_only", False):
+                print(f"[grad_report] measurement only: stopped before the first update. run dir: {os.getcwd()}")
+                return
+
         opt.zero_grad(set_to_none=True)
         loss.backward()
         gnorm = torch.nn.utils.clip_grad_norm_(enc.parameters(), float(cfg.train.grad_clip))
         opt.step()
 
-        if snap_every and (step % snap_every == 0 or step == steps - 1):
+        if stop_change is not None and (step + 1) % stop_every == 0:
+            with torch.no_grad():
+                hard = enc.masks().round()                                         # [K,V,H,W] each cell's 0/1 (or -1/0/+1)
+                if prev_hard is not None:
+                    flip = (hard != prev_hard).sum(dim=(1, 2, 3)) / (hard != 0).sum(dim=(1, 2, 3)).clamp_min(1)
+                    writer.add_scalar("stable/max_flip", flip.max().item(), step)
+                    n_stable = n_stable + 1 if flip.max().item() <= float(stop_change) else 0
+                    if (step + 1) % (stop_every * 20) == 0 or n_stable >= stop_patience:
+                        print(f"[stable] step {step + 1}: largest share of an eye's cells flipped in the last "
+                              f"{stop_every} steps = {flip.max().item():.4f} (median {flip.median().item():.4f}), "
+                              f"stable checks in a row {n_stable}/{stop_patience}")
+                    stopped = n_stable >= stop_patience
+                prev_hard = hard
+        is_last = step == steps - 1 or stopped
+
+        if snap_every and (step % snap_every == 0 or is_last):
             # float16 keeps the record small (~0.25 MB per snapshot at K=16) and is ample for a
             # 0/1-style mask that the probe thresholds at 0.5 anyway
             snaps.append(enc.masks().detach().cpu().numpy().astype(np.float16))
@@ -391,7 +483,7 @@ def main(cfg: DictConfig) -> None:
             if soft:
                 q_snaps.append(q.detach().cpu().numpy())   # the family each channel was inferred to be
 
-        if step % int(cfg.train.log_every) == 0 or step == steps - 1:
+        if step % int(cfg.train.log_every) == 0 or is_last:
             with torch.no_grad():
                 var = torch.diagonal(cov)                  # per-channel RAW variance [K]
                 slow_ch = (gap ** 2).mean(dim=0)           # per-channel slowness (whitened if hard)
@@ -464,6 +556,9 @@ def main(cfg: DictConfig) -> None:
                   f"struct={l_struct.item():.4f} | "
                   f"e/e_ref[{(e_ch/e_ref).min():.2f},{(e_ch/e_ref).max():.2f}] "
                   f"|g|={float(gnorm):.1e} temp={enc.temp:.2f}")
+        if stopped:
+            print(f"[stable] masks stable -> stopping at step {step + 1} of at most {steps}")
+            break
 
     # --- final artifacts (ephemeral; promotion to results/ needs user OK) --------------------
     with torch.no_grad():

@@ -678,6 +678,7 @@ Note: `memory/` was originally git-ignored, which is why a tracked `architecture
 | 2026-09-01 | stationary-observer merge handoff (was `architecture/README.md`) |
 | 2026-09-28 | module 2: trajectory as memory, "sight", W8 → one model (was `03e`) |
 | 2026-09-29 | module 2 history forecaster (prefrontal cortex), train/validation halves, RMSE readout |
+| 2026-12-02 | paper direction review (Option 1), QG plan, `qg-testbed` branch (D-060) |
 
 ### Session 2026-08-26 → 08-28 — v0 encoder objective made to work, then generator rev2
 
@@ -2133,3 +2134,95 @@ amplitude 0.61 vs 0.58); small cyclic long-lead gain (lead 32 0.621 vs 0.638). M
 2026-12-03: user asked why the KF (uncertainty should come from the families); D-057 = family shapes but lagging centre,
 D-058 = centre but Gaussian. User: "go back to D-057" (§24). Kalman line parked (D-058/D-059 code kept, friction default
 linear; coupled wells §23 Q1 open).
+
+### 2026-12-02 — Paper direction review (Option 1) and the QG plan; branch `qg-testbed` (D-060)
+
+Transcript: `~/.claude/projects/-home-sysadmin-jlee-venn/86d8a251-4fdc-4b0f-8771-2743267665d7.jsonl` (background job
+86d8a251, 2026-12-02 → 2026-12-03). No runs, no model code.
+
+- **Asked:** a review of the project for a top ML/CV paper, two options: (1) interpretable data-driven
+  observation–memory architecture for dynamical-system prediction, (2) a dynamical-system emulator with data-driven
+  kernels.
+- **Review (report `.tmps/paper_review_20261202.md`, gitignored):** recommends Option 1 at an ML venue. Strong results:
+  predictability typing (F-30, F-33), layer-1 coverage and layer-2 partition (F-32, F-34), small theory (F-4, F-25),
+  family-resolved forecasts with honest spread (F-21, F-23, F-27, F-37), the faithful-decoder lesson (F-56), the
+  rigour of the readouts (F-11, F-14, F-18). Results working against a claim: untrained masks at the ceiling and PCA
+  better when K < D (F-25), fragile emergence without a target (F-29, F-31), redundant memory on a stationary world
+  (F-44, F-45), the layering costs chaotic mid-lead skill (F-35, F-36), many UQ branches, a testbed that confirms its
+  own assumptions (W9). Option 2 needs real data and SOTA emulator baselines (Samudra 2, Neptune, GraphCast-ocean).
+- **Then, in plain words:** the Option-1 story (eyes → measuring behaviour → deeper eyes → family-wise forecasts →
+  decoder lesson) with its weaknesses; the claim and novelty; ML rather than CV (the binary-mask / single-pixel-camera
+  link is the only natural CV angle).
+- **User moves to QG:** first proposed a biased-model setup, then dropped it: one model configuration. The truth stays
+  truth (metrics only), uncertainty from data, no truth ensemble, no flow-dependent eyes. Inhomogeneous + forced,
+  because a doubly periodic QG gives the eyes no preferred place. The memory claim needs forcing with slow change or
+  regimes (F-45). The user agreed with "one objective + one UQ method", and disagreed with theory points 1–2
+  (parked, D-060).
+- **Data search:** see D-060 for the four candidates. The user chose (1), the Shevchenko double gyre. Zenodo answered
+  403 from this server; a retry with another client identity was refused by the permission check and not repeated.
+  The download has to happen elsewhere.
+- **Done:** branch + worktree `qg-testbed` from main `12a77c6`; D-060; task_plan QG track; this narrative; the
+  auto-memory note `qg-plan-discussion`; `.tmps/qg_data/` created for the archives.
+- **Open thread:** archives into `.tmps/qg_data/` → inspect variables / output interval → choose the two field
+  variables, the grid and the split with the user → run the current configuration unchanged → figures.
+
+#### 2026-12-03 (continued) — QG data inspected; elements A1–B3 checked one by one; layer-1 eyes trained (seed 0)
+
+- Data arrived in `.tmps/qg_data/` (all 5 groups, ~37 GB; disk then 27 GB free — extract only `refsol`). `refsol` =
+  3-layer vorticity, 4381 snapshots, 4 h (F-60). Coarse groups are hybrid model runs, not used.
+- Element rulings (D-060 list): A1 all 3 layers · A2 native 129² · A3 native 4 h (agent had recommended 12 h) · A4 split
+  2:1 (train [0,2920), held-out [2630,2920), truth [2920,4381)) · A5 no scaling (agent had recommended per-layer std) ·
+  B1 K = 16 · B2 base = accepted family-free layer 1 · B2a slowness lag 12 steps (2 days) · B2b init sigma 2–32 ·
+  B2c eyes see the full volume as before, energy floor unchanged (an agent misreading toward per-layer eyes was
+  corrected the same day) · B2d weights re-matched on QG (slow 0.46, energy 7.2, size 14) · B3 8000 steps, batch 128.
+- Measurements on the way (all training slice, no truth): per-step change vs lag (A3); anomaly variance spectrum
+  (K=16 holds 97.8 %, participation ratio 5, layer shares 95.5/3.4/1.1 %); energy reference per layer (2.8 / 0.18 /
+  0.006); gradient report synthetic vs QG (B2d).
+- Code (branch `qg-testbed`, uncommitted): `src/probes/qg_inspect.py`, `src/data/qg.py`, `src/probes/qg_eyes.py`,
+  `config/config_qg.yaml`; `src/train/train.py` gains `data.source: qg`, `train.slow_lag`, `train.grad_report(_only)`
+  (defaults reproduce the synthetic behaviour).
+- Run: `conda run -n oceanai python -m src.train.train --config-name config_qg hydra.run.dir=.tmps/runs/qg_l1_seed0`;
+  figures `python -m src.probes.qg_eyes --run .tmps/runs/qg_l1_seed0`.
+- Open: look at the layer-1 eyes with the user; then C (family measure re-read in days for layer 2), D, E, F, G.
+- 2026-12-04: user "check why dynamics are dying out from start of test phase" (traj run, F-64 item 6): the field is
+  not dying; the trained eyes' in-phase cross-cell variance (90-98 % of their training oscillation) falls to 0.1-0.4 on
+  truth while each cell oscillates more; eye oscillation tracks how often training saw each day. Covariance overfit.
+  Figure `.tmps/runs/qg_l1_traj_seed0/figs_qg/oscillation_decay.png`. Next for the user.
+- 2026-12-04: user "train eyes with only one entire batch, no mixing, test right after training" (F-65): run
+  `qg_l1_onebatch_seed0` (traj_t0_max=0). Training clean; on truth all 16 eyes drift as one (|corr| 0.97, 98 % one
+  mode), decode R² −4.4/−5.5/−4.4. Next for the user.
+- 2026-12-04: user "use (b) binarize with straight-through" (F-66): `model.binary: ste` (encoder; default soft) +
+  config_qg now `binary: ste`, `traj_t0_max: 0`. Run `qg_l1_ste_seed0`: truth decode ≈ 0 (+0.13/−0.12/−0.09, from
+  −4.4..−5.5), drift 2.1 std, |corr| 0.58; masks keep flipping (no convergence); training oscillations stop at the red
+  line. Next for the user.
+- 2026-12-04: user "multi epoch until the kernel is stable" (F-67): train-until-stable rule added (train.stop_*);
+  binary eyes never stabilize in 100 000 epochs; cells keep flipping while the reading stays; the 16 readings are
+  cos(nπt/T_train), n = 1..16, one per eye (SFA free responses of the training window). Next for the user.
+- 2026-12-04: user "run the ternary test" (F-68): `model.binary: ternary` added (test only). Run `qg_l1_tern_seed0`:
+  level not cancelled, same training-window oscillations stopping at the red line, size ladder broken, truth decode
+  −2.1/−3.0/−3.0 (binary +0.13/−0.12/−0.09). Next for the user.
+- 2026-12-04: user "remove explicit shape from the loss, follow high variance, back to binary" (F-69): energy reward
+  −log(e/e_ref) on variance (`train.energy_mode: reward`), size off. Run `qg_l1_varfollow_seed0`: truth decode
+  +0.22/+0.17/+0.15 (≈ PCA-16), but readings = lowest training-window cosines with duplicate eyes; masks never settle
+  (79 % flips per 250 steps). Next for the user.
+  Mask development probe `qg_mask_evolution` (user): masks fixed after test (frozen), in training a stable layer-0
+  core + random flicker of weak layer-1/2 cells; readings fixed after ~2000 steps. User: "not bad".
+- 2026-12-04: user "increase K and test it" (F-70): K 32 and 64 give nothing more — same ~6 directions, extra eyes
+  duplicate the cosines n = 1–6, truth decode 0.22-0.23 / 0.16 / 0.15-0.16 at every K (PCA-64 0.30/0.18/0.18).
+  Next for the user.
+- 2026-12-04: user asked for an evaluation; agent blamed slowness. User: "yes, lambda_slow=0 on K=16; then minimum loss,
+  only reconstruction + variance" (F-71): no-slowness = identical to F-69 (slowness was already ~1 % of the pull);
+  reconstruction + variance collapses all 16 eyes to one reading; PCA-16 scores are themselves cos(nπt/T) n = 1..16 and
+  also fade on truth -> the cosines are the record's basis; the eyes' real gap vs PCA is redundancy. Next for the user.
+- 2026-12-04: user "variance + coverage + decorrelation, K 32; want to see small kernels get information" (F-72):
+  balanced weights, `qg_l1_3terms_K32_seed0`: best eyes yet (0.25/0.19/0.18, L1-L2 above PCA-32, 13 distinct readings)
+  but no small eye: every eye = ~1900-cell core + ~3700 flickering cells; agent suspects Adam moving cells the loss
+  ignores. New probe `qg_eye_info`. Next for the user.
+- 2026-12-04: user "so all eyes give a stationary signal?" (F-72 addendum: yes, ~98 % > 120 days) and "what do their
+  children give?" (F-73): layer 2 as built splits nothing (all eyes cyclic under synthetic-step windows; synthetic-only
+  loader); untrained spatial children are just as slow; even single cells are ~97 % slow -> the field is slow at every
+  scale. Element C (family windows in days) is the open decision. Next for the user.
+- 2026-12-04: user "use 48 days horizon and split every eye" (F-74): layer 2 now reads QG (`layer2.split: all`,
+  `pred.g_floor` added by the agent because g fell to −4000). Run `qg_l2_3terms_K32_seed0`: children slow 51 / cyclic 36
+  / fast 3 / noise 38; only the small stationary children are new (level + 30–60-day wiggle); cyclic/noise = window
+  cosines, the measure overfits (p_long down to −110); children decode truth −1.7 (parents +0.25). Next for the user.

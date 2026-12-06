@@ -122,8 +122,12 @@ def pred_family_terms(S_all: torch.Tensor, q_stat: torch.Tensor, pen_flat: torch
     pc = sp.pred
     p_long, g = pred_scores(S_all, pc, rff)
     q = pred_family_q(q_stat, p_long, g, pc, tau)
+    # QG (2026-12-04): on a short, slow record the nonlinear ridge overfits and g falls to -1..-4000; a negative g only
+    # says "no nonlinear gain", the same evidence as g = 0, but unfloored it made the chaotic hinge ~1e3x every other
+    # term. `g_floor: 0` bounds it; null (default) = unchanged behaviour.
+    g_pen = g if pc.get("g_floor") is None else g.clamp_min(float(pc.g_floor))
     terms = dict(pcyc=float(pc.lambda_pcyc) * torch.relu(float(pc.p_target) - p_long) ** 2,
-                 g=float(pc.lambda_g) * torch.relu(float(pc.g_target) - g) ** 2,
+                 g=float(pc.lambda_g) * torch.relu(float(pc.g_target) - g_pen) ** 2,
                  pcap=float(pc.lambda_pcap) * torch.relu(p_long - float(pc.p_cap)) ** 2)
     pen_cyc, pen_chao = terms["pcyc"], terms["g"] + terms["pcap"]
     if str(pc.get("noise_penalty", "none")) == "structure":

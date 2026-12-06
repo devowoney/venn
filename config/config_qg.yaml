@@ -1,0 +1,49 @@
+# QG testbed (D-060): the CURRENT configuration (config.yaml) applied to the published QG double gyre.
+# Only the element rulings checked one by one with the user are overridden here; everything else is inherited.
+#   run: conda run -n oceanai python -m src.train.train --config-name config_qg
+defaults:
+  - config
+  - _self_
+
+data:
+  source: qg              # src/data/qg.py: refsol vorticity [4381, 3, 129, 129], 4 h step, unscaled (A1, A2, A3, A5)
+  qg_path: null           # null = .tmps/qg_data/refsol_zeta.npy (written by src/probes/qg_inspect.py)
+
+model:
+  K: 16                   # B1: 16 eyes in total; every eye sees the full volume (all 3 layers), as before (B2c)
+  sigma_min: 2.0          # B2b: init smoothing 2-32 cells on 129x129 = the same scales relative to the domain as 1-16
+  sigma_max: 32.0         #      on 64x64 (smallest ~ one jet eddy, largest ~ a quarter of the basin)
+  binary: ste             # user 2026-12-04: eyes are BINARY non-negative masks (0/1 forward, straight-through gradient);
+                          # the soft runs (F-61..F-65) left the small eyes as faint hazes with 0-3 cells above 0.5
+
+train:
+  t_train: 2920           # A4: eyes learn only from [0, 2920); truth [2920, 4381) is encoded, never trained on
+  max_steps: 100000       # user 2026-12-04: train (one batch = one epoch per step) UNTIL THE EYES ARE STABLE; this is
+                          # only the cap (B3 was 8000; F-66: binary eyes still flipping at 8000). lr 0.05 inherited
+  stop_change: 0.001      # stable = no eye flips more than 0.1 % of its cells over `stop_every` steps ...
+  stop_every: 250
+  stop_patience: 8        # ... for 8 checks in a row (2000 epochs)
+  snap_every: 1000        # a copy of the masks every 1000 steps (250 at 100k steps would be ~640 MB)
+  spectral:
+    enable: false         # B2 base: layer 1 = the family-free sensor (D-038); families come in layer 2
+  signal_moment: second   # D-037, as the accepted layer-1 run: the level counts as signal (energy floor, anti-death)
+  slow_lag: 12            # B2a: slowness on (t, t+12) = 2 days
+  batch_mode: trajectory  # user rule 2026-12-04: ONE WHOLE TRAJECTORY [t0, t_fit) per step, in time order, no mixing
+  traj_t0_max: 0          # user 2026-12-04: ONE batch = the whole training slice, same every step, no sampling/mixing
+                          # (F-65). 1460 = start drawn in days 0-243 (F-64). `stream` (F-63) keeps the keys below.
+  stream_stride: 6        # 128 snapshots one day apart = a 128-day stretch (~2.7 memories of the flow)
+  stream_advance: 1       # the stretch moves forward one snapshot (4 h) per step; wraps at the end of training
+  # B2d (user, 2026-12-03): weights RE-MATCHED on QG so each term keeps the relative pull it has in the accepted
+  # synthetic layer 1 (D-019 rule: lambda * |g_term| / |g_white| at init, measured by `grad_report`, both runs seed 0;
+  # .tmps/grad_report/{qg,testbed_l1}/grad_report.json). Ratios synthetic -> QG with the old weights: slow 0.033 ->
+  # 0.072, energy 0.031 -> 0.001, size 0.92 -> 0.020, recon 0.18 -> 0.19. QG's |g_white| is 19x the synthetic one
+  # (half-domain init masks are strongly correlated on QG), which had silenced the energy floor and the size ladder.
+  # Caution: matched at INIT, where decorrelation is unusually strong -> watch the late-training balance in TB.
+  lambda_slow: 0.46       # was 1.0
+  lambda_white: 1.0       # reference
+  lambda_var: 1.0         # anti-death hinge: inactive at init in both runs, unchanged
+  lambda_energy: 7.2      # was 0.2
+  lambda_recon: 0.3       # unchanged (rule gives 0.29)
+  lambda_size: 14.0       # was 0.3
+  grad_report: false      # print each term's gradient norm at init (D-019 convention)
+  grad_report_only: false # ... and stop before the first update (a measurement, not training)

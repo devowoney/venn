@@ -51,6 +51,7 @@ model:
   temp1: 1.0            # final temperature. 1.0 = NO anneal (default): annealing to 0.1
                         # saturates the sigmoids and freezes the masks before they organize
                         # (offcorr2 stalls at 0.53 vs 0.27 un-annealed). D-016.
+  binary: soft          # soft = sigmoid is the mask | ste = 0/1 mask (sigmoid > 0.5) forward, soft gradient back
   norm: none            # s_i normalization: none (whitening owns scale) | sqrt | softcount(ablation)
   init: multiscale      # multiscale (smooth footprints, own scale each) | random | flat(degenerate)
   init_std: 1.5         # logit std at init -> masks span a real 0..1 range, not all ~0.5
@@ -83,6 +84,8 @@ train:
                         # second = level^2 + variance: the coherent level of the selected cells counts too
   lambda_energy: 0.2    # D-019 energy floor: relu(1 - e_i/e_ref)^2, e_i = var(s_i)/count_i^2.
                         # Without it L_slow drives every kernel to the dead domain edges (F-6).
+  energy_mode: floor    # floor = the hinge above | reward = -log(e_i/e_ref), no ceiling: eyes keep moving toward
+                        # the cells that vary most and together (QG, user 2026-12-04)
   lambda_recon: 0.3     # D-019 coverage: 1 - R^2 of the best per-batch linear decode of the field
                         # from [1,S]. Also penalizes redundant channels. 0 disables (skips the solve).
   lambda_size: 0.3      # D-020 scale ladder: relu(|log(count_i/target_i)| - log(size_tol))^2.
@@ -156,6 +159,7 @@ train:
                           # scored 0.02-0.10 and was called noise (F-33)
       g_cut: 0.12         # chaotic vs noise, g_rw scale (F-33: chaos >= 0.24 incl. SST+noise, noise <= 0.004; midway).
                           # Was 0.1 on the abs scale (F-30)
+      g_floor: null       # floor on g inside the chaotic hinge only; 0 for QG (overfit ridge gives g << 0), null = off
       beta_p: 10.0        # logit scales of the soft vote (same role as soft.beta)
       beta_g: 25.0
       p_target: 0.97      # cyclic: be predictable at the horizon. DEFAULT 0.97 (D-036): a cyclic channel must shed its
@@ -263,6 +267,7 @@ train:
 layer2:
   parent_run: null      # REQUIRED: an accepted layer-1 run dir (artifacts.npz + .hydra/config.yaml), e.g. obs_t8000_l1_seed0
   n_child: 4            # children per split eye ("4 families if possible", user)
+  split: noncyclic      # which eyes are split: noncyclic (D-039: cyclic eyes pass through) | all (QG, user 2026-12-04)
   temp0: 1.0            # partition softmax temperature, annealed geometrically to temp1 so the split ends near-hard
   temp1: 0.1
   init_std: 1.5         # child logit std at init (as the layer-1 multiscale init)

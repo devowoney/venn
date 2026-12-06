@@ -3256,3 +3256,97 @@ the user in favour of this single term.
 - Code: `src/models/kalman_forecaster.py` (switch `friction: linear | gauss`, default linear = D-058 unchanged),
   `src/train/train_kalman_forecaster.py`, `config/kalman_forecaster.yaml`, `src/probes/eval_dist_forecaster.py`.
   Run `.tmps/runs_kf/kf_lambda_seed0`, eval `.tmps/eval_kf/lambda_seed0/`.
+
+## D-060 — QG TESTBED track: paper direction (Option 1) + one forced, inhomogeneous QG configuration, truth held out
+
+**Date:** 2026-12-03. **Status:** ruled by the user; first step (data) in progress. **Branch:** `qg-testbed` (from main
+`12a77c6`). **Source:** the 2026-12-02/03 paper-direction discussion (session narrative 2026-12-02 in `progress.md`).
+
+- **Paper = Option 1, ML venue** (NeurIPS 2027, deadline ~May 21 projected; Feb–Mar 2027 workshop as a checkpoint),
+  not CV. Working claim: learned binary spatial footprints turn a dynamical field into an interpretable memory — each
+  slot a drawable region typed by measured predictability (stationary / cyclic / chaotic / noise) — forecasting with
+  skill comparable to black-box latents of the same K; uncertainty learned from data alone, verified per family
+  against the held-out truth.
+- **World:** a quasi-geostrophic model, INHOMOGENEOUS and FORCED (a doubly periodic QG gives the eyes no preferred
+  place). ONE model configuration: model bias is not a subject (a biased-model variant was raised and dropped).
+- **Truth stays truth:** never seen in training or tuning; used only for comparison and metrics. As in D-030 / D-031,
+  the eyes read it as input at test time to fill the memory; its future is only scored.
+- **Uncertainty only from data.** No truth ensemble.
+- **Out of scope:** flow-dependent (Lagrangian) eyes.
+- **Paper discipline (agreed):** one minimal eye objective + one UQ method in the main text; the rest to an appendix or
+  dropped.
+- **References (agreed in discussion, to confirm when built):** same pipeline with other eyes at the same K (PCA/EOF,
+  random masks, concrete-AE pixel selection, conv AE; optional Koopman AE); skill references persistence,
+  climatology, LIM on EOFs, one U-Net/FNO emulator. Metrics: RMSE by lead first, CRPS, spread/error, rank
+  histograms; readability = family purity against physical regions (forcing period, jet/eddy EKE, gyre interior),
+  footprint compactness, seed stability.
+- **Disputed, parked until after QG:** the user "generally does not agree" with two "theory" points of the review —
+  (1) non-negative masks cannot decorrelate a positively covarying field (F-4) and (2) learned eyes only matter when
+  K < D, PCA being the reconstruction optimum (F-25). Do not build on them meanwhile. The noise ceiling R²/C is not
+  disputed.
+- **Data (user, 2026-12-03): option (1)** = Shevchenko, *QG energy-aware hybrid simulations (Double-Gyre
+  configuration)*, Zenodo 10.5281/zenodo.10722741, CC-BY 4.0, 2024, 36.8 GB split tar archives (`cat` parts, then
+  extract). Groups: `129x129_2y_spinup50y_dt1800s_refsol` (reference QG solution), `129x129_2y_spinup50y_dt1800s`
+  (coarse runs), and three 10-year parameter/forcing variants (`…_case2`, `…_scales2`, `29x129_…_fast_energy_growth`).
+  Variables and output frequency are NOT documented in the record — read them from the files first.
+  Zenodo returns 403 ("unusual traffic") from this server (2026-12-03): the archives must be downloaded elsewhere and
+  copied into `.tmps/qg_data/` of this worktree.
+- **First step (one step at a time):** inspect the data (variables, layers, output interval, length), decide with the
+  user the two "variables" (e.g. upper/lower layer streamfunction) and the grid (64×64 regrid vs a Hydra grid
+  change), the train / validation / truth split, then run the CURRENT configuration unchanged and show the figures.
+- Alternatives found and not chosen: pyqg benchmark (Ross et al. 2023 JAMES; doubly periodic, a snapshot only every
+  1000 h), Ocean Data Challenge 2022b (1.5-layer QG SSH, 63 + 42 days, one variable), Zenodo 15244460 (two-layer QG
+  online-learning data, configuration undocumented).
+- **Element rulings, checked one by one with the user before any QG run (F-60 for the data facts):**
+  - A1 (2026-12-03): the field = ALL 3 vorticity layers, V = 3 (`field[time, layer, y, x]`, the Milestone-1
+    var×depth form; eyes may see across depth).
+  - A2 (2026-12-03): keep the NATIVE 129 × 129 grid (no regrid, no crop; a decoder that needs divisible sizes pads
+    internally).
+  - A3 (2026-12-03): keep the 4 h step = all 4381 published snapshots (agent had recommended 12 h; measured per-step
+    change var(Δ)/2var is < 1e-4 on the jet at 4 h, 2e-4 at 12 h, 3e-3 at 2 d, vs 0.011-0.2 on the synthetic
+    testbed). CONSEQUENCE: every step-based setting (forecast leads 1-64 = 11 days, p_long lead 64 / span 120 =
+    11 / 20 days, gain horizon 22, spectral window 512 = 85 days, slowness on lag-1 pairs) must be re-set in
+    physical time at B / C / E — the method stays, its time constants change.
+  - A4 (2026-12-03): split 2 : 1 in time (4 h steps). Training [0, 2920) (487 days, ~10 memories of ~290 steps),
+    with held-out [2630, 2920) (one memory, 48 days) for checkpoint selection / spread calibration; TRUTH
+    [2920, 4381) (243 days, ~5 memories) = never trained or tuned on, read as input at test time, future scored.
+    Seeds now vary only the model initialisation (one world), not the field.
+  - A5 (2026-12-03): NO scaling across layers (published units; agent had recommended one temporal-std scale per
+    layer). Expected effect, to check on the mask figures: the top layer (fluct. ~25, mean ~124) outweighs the
+    bottom layer (~3.5) ~7x in every eye.
+  - B1 (2026-12-03): K = 16 eyes (current configuration). Measured on the training slice, unscaled: leading 4 / 8 /
+    16 / 32 directions hold 78 / 92 / 97.8 / 99.5 % of the anomaly variance (participation ratio 5.0); layer shares of
+    anomaly variance 95.5 / 3.4 / 1.1 % (A5). Variance-weighted: the eddies sit in the last few %.
+  - B2 base: layer 1 = the accepted family-free sensor (D-038 / F-32); families come in layer 2 (D-039 / D-040).
+  - B2a (2026-12-03): slowness term on lag 12 steps = 2 days (was lag 1 = 4 h, where var(Δ)/2var < 1e-4 everywhere).
+    Needs a `lag` option in the pair sampler; lag 1 must reproduce the current behaviour exactly.
+  - B2b (2026-12-03): mask init smoothing lengths sigma 2-32 cells (was 1-16 for 64x64): same scales relative to
+    the domain; smallest ~ one jet eddy, largest ~ a quarter of the basin. Size-ladder fractions unchanged.
+  - B2c (2026-12-03, corrected the same day): eyes as in the PREVIOUS design — every mask has the full size of the
+    input and sees ALL layers (full volume [V=3, 129, 129]); data unscaled (A5); energy floor unchanged = the single
+    all-layer reference (user: "let previous design, even if scale is different"; "eye seeing every variables,
+    exactly same size of the input"). B1 stays K = 16 in total. Known consequence, to look at in the mask figures: with the single
+    reference, layer energy / reference = 2.8 / 0.18 / 0.006, so cells of the two deep layers lower an eye's energy
+    density -> expect eyes to concentrate their deep-layer cells only where the top layer is also active, or to
+    avoid the deep layers. In the accepted synthetic layer 1, 14/16 eyes read both SSH and SST (SSH share 0.24-0.88).
+  - B2d (2026-12-03): eye-loss weights RE-MATCHED on QG (D-019 rule against the accepted synthetic layer 1, gradient
+    norms at init, seed 0, measurement only via `train.grad_report_only`): slow 0.46, white 1, var 1, energy 7.2,
+    recon 0.3, size 14 (were 1 / 1 / 1 / 0.2 / 0.3 / 0.3). With the old weights on QG the energy floor and size ladder
+    pulled 30x / 46x weaker than in the accepted run (QG |g_white| 19x larger: half-domain init masks strongly
+    correlated). Watch the late-training balance. Code: `train.slow_lag`, `train.grad_report(_only)`,
+    `data.source: qg` (src/data/qg.py), config/config_qg.yaml.
+  - B3 (2026-12-03): eye training 8000 steps, batch 128 pairs, lr 0.05, a mask copy every 250 steps (stability).
+    Elements A1-A5 and B1-B3 complete -> layer-1 eyes trained (seed 0) and inspected BEFORE layer 2 / families (C).
+  - B3a (2026-12-04, user): batches follow TIME — the user's original design D-011 ("advance, never revisit, repeat
+    over epochs") had been replaced by random pair minibatches in D-015 (agent build choice). For QG: a batch = 128
+    snapshots one day apart (a 128-day stretch; 128 consecutive 4 h snapshots would be only 21 days, where the flow
+    barely moves); the stretch advances one snapshot per step and wraps for the next pass (8000 steps ≈ 3.7 passes over
+    the 2146 window starts). Slowness pairs (t, t+2 days) inside it. Code: `train.batch_mode: stream`, `stream_stride`,
+    `stream_advance` (default `random` = unchanged). Motivation: F-61/F-62 time-splitting.
+  - B3b (2026-12-04, user, supersedes B3a as the QG default): "the training should be done with just the trajectory —
+    one whole available dataset in time, not mixing; for more generalized performance change the initial time step
+    (shorter training target, more robustness)". Implemented as `train.batch_mode: trajectory`: each step = ALL
+    training snapshots [t0, 2920) in order (slowness pairs (t, t+12) inside it), t0 drawn per step in [0, 1460)
+    (`traj_t0_max`, days 0-243; user agreed). Agent flagged the risk: random batches already sampled the whole-record
+    covariance and produced the time-splitting (F-61/F-62), so whole-trajectory decorrelation may bring it back;
+    varying t0 may counter it. Loss terms now use the actual batch length (`nb`), identical for random batches.

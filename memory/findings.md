@@ -2202,3 +2202,419 @@ Validation, canonical z:
 - Reading: consistent with §21's argument -- a per-channel friction law, linear or not, leaves a 2-D state (y, v) that
   cannot time a chaotic turn, so under the log score the hedge stays optimal. The term does help the cyclic shape
   (λ at the bound: the bound may be limiting it).
+
+### F-60. The published QG double gyre (D-060, `refsol`): 3-layer vorticity, 4 h steps over 2 years, strongly inhomogeneous, and SLOW (decorrelation ~48 days) (2026-12-03)
+
+Probe `src/probes/qg_inspect.py` -> `.tmps/qg_inspect/` (`summary.txt`, `snapshots.png`, `mean_std_memory.png`,
+`point_series.png`, `continuity.png`); array `.tmps/qg_data/refsol_zeta.npy` (float32 [4381, 3, 129, 129]).
+
+1. **Content.** Only one field: relative vorticity `zeta` of a 3-layer QG model (run at 513², projected to 129²),
+   4381 snapshots (index 0..4380). Fortran unformatted, 3 records of 129×129 float64, a[i, j] = [y, x] (orientation
+   fixed from the maps: a first transposed version drew the jet north-south). No streamfunction / SSH in this group.
+   2 years / 4380 intervals -> **4 h per snapshot (inferred)**. Record continuous (step change max/median 1.4).
+2. **Inhomogeneous, as wanted.** Western boundary current + separated, meandering eastward jet at y ≈ 40-60 (layer 0
+   temporal std up to ~250 on the jet vs ~0-20 elsewhere); two opposite gyres in the time mean; deep layers
+   variable along the walls and gyre edges. Walls are not zero (|zeta| up to 78 at the wall).
+3. **Scales per layer:** spatial rms of the time mean / mean temporal std = 124 / 25 (layer 0), 32 / 5.2 (layer 1),
+   4.6 / 3.5 (layer 2). The time mean dominates the top layers; layer 0 is ~7x larger than layer 2.
+4. **Slow at the 4 h step.** Decorrelation time (ACF < 1/e) median 289 / 295 / 337 steps (~48-56 days) for layers
+   0 / 1 / 2, and 50-64 % of cells do not decorrelate within 400 steps (67 days). Interior cells move smoothly over
+   months (red spectra, no clean lines); jet cells switch between levels as meanders/eddies pass. The whole record
+   holds only ~15 decorrelation times.
+Consequences to decide with the user (not decided here): which layers form the field; grid 129 vs regrid; time
+step (4 h vs sub-sampling); the split of a short record into training / validation / truth; per-layer scaling; and
+every step-based setting of the eye and the forecaster (predictability windows/leads, spectral window, forecast
+leads) was calibrated on the synthetic testbed's 60-300-step dynamics and must be re-read in days.
+
+### F-61. First QG layer-1 eyes (seed 0, elements A1–B3): every eye is a level with ONE training-time bump — the eyes split the short record in time — and the truth period is a shifted state that even PCA-16 barely decodes (2026-12-03)
+
+Run `.tmps/runs/qg_l1_seed0` (`config/config_qg.yaml`, 8000 steps); figures `<run>/figs_qg/` (`masks_by_layer.png`,
+`eyes_over_variability.png`, `eye_series.png`, `stability.png`, `summary.txt`) by `src/probes/qg_eyes.py`; reference
+decode script in the session tmp (`decode_ref.py`, not kept).
+
+1. **Training curves look healthy:** by step 1000 every eye is above the energy floor (e/e_ref 1.0–1.5), sizes on the
+   ladder (10250 → 199 cells), off-diagonal corr² 0.002–0.006, batch recon error ~0.02. Eye–eye |corr| on training:
+   median 0.02, max 0.06. Masks settle (IoU vs previous copy 0.992 at the end; vs final 0.906 at step 4000).
+2. **But every eye is level-dominated** (amp_ratio 0.01–0.04; |mean| 1.6e4–8.2e5 vs std 5e2–8e3) and **its training
+   series is flat except ONE isolated excursion, each eye at a different time** (`eye_series.png`). Masks are speckled
+   single cells over layers 0–1 (layer-2 share 0.03–0.22), not regional footprints. Reading: 16 mutually uncorrelated
+   readings were demanded from a training record of ~10 memories (~290 steps each), so each eye selected cells that
+   cancel except during one episode — the decorrelation is satisfied by splitting TIME, a memorization of the record.
+3. **Truth period: eyes drift smoothly away** from their training level; decode R² (ridge, fitted on training)
+   training / truth: trained eyes 0.98/−0.97, 0.99/−1.69, 0.99/−1.74 (layers 0/1/2); untrained init masks
+   0.93/−9.1, 0.95/−10.5, 0.97/−6.5; PCA-16 0.98/+0.25, 0.99/+0.15, 0.99/+0.15.
+4. **The record itself is non-stationary at this length:** on the truth slice, 57–63 % of each layer's anomaly energy
+   (vs the training mean) is the truth-period MEAN SHIFT. Two years ≈ 15 memories; the last 8 months sit in a
+   different state. Even the variance-optimal linear basis (PCA-16) explains only 15–25 % on truth.
+Open (to decide with the user): the eye failure (time-splitting, item 2) and the data limit (item 4) are separate.
+
+### F-62. Weight tests on the QG layer-1 eye: the one-episode-per-eye pattern survives every weight change; it is made by training, not present in the record; the original synthetic weights generalize least badly (2026-12-03)
+
+User: "test all" three weight variants of `config_qg` (seed 0, one change each): `qg_l1_worig_seed0` (original
+synthetic weights slow 1 / energy 0.2 / size 0.3), `qg_l1_white03_seed0` (decorrelation 0.3), `qg_l1_slow2_seed0`
+(slowness 2); reference `qg_l1_seed0` (re-matched, B2d). Probe `src/probes/qg_compare_eyes.py` (new: episode share =
+share of an eye's training anomaly energy in its busiest 100-day window); figures `<run>/figs_qg/` (qg_eyes,
+qg_dynamics incl. `dynamics.gif`, `eye_series_raw.png`).
+
+| run | median amp_ratio | episode share median [min-max] | cells layer 0/1/2 | decode R² train/truth L0, L1, L2 | median |corr| |
+|---|---|---|---|---|---|
+| re-matched (B2d) | 0.021 | 0.91 [0.89-0.95] | 0.64/0.22/0.14 | 0.98/−0.97 0.99/−1.69 0.99/−1.74 | 0.02 |
+| original weights | 0.040 | 0.90 [0.88-0.95] | 0.80/0.14/0.06 | 0.98/−0.02 0.99/−0.10 0.99/−0.02 | 0.02 |
+| decorrelation 0.3 | 0.016 | 0.90 [0.87-0.94] | 0.62/0.23/0.15 | 0.98/−4.30 0.99/−5.66 0.99/−6.68 | 0.04 |
+| slowness 2 | 0.022 | 0.91 [0.88-0.93] | 0.64/0.22/0.14 | 0.98/−1.21 0.99/−1.49 0.99/−1.54 | 0.06 |
+
+References for the episode share (same record, same window): untrained init masks 0.47 [0.33-0.67], PCA-16 scores
+0.32, 200 active single cells 0.47, an AR(1) with the measured 290-step memory 0.41 (5-95 % 0.30-0.55).
+1. **Training makes the time-splitting** (0.90 vs 0.3-0.5 for anything untrained), and no tested weight removes it —
+   not even a 3x weaker decorrelation. Every run: one wave packet (1-3 swings of ~60-100 days) per eye, packets
+   staggered over training; speckled masks.
+2. **Original synthetic weights generalize least badly** on the truth slice (decode R² ≈ 0, vs −1 to −7), with eyes more
+   concentrated on layer 0 (0.80). Still below PCA-16 (+0.15/+0.25).
+3. Late in training the energy floor and size ladder are inactive in every run (hinges satisfied by step ~1000), so
+   decorrelation, slowness and coverage shape the eyes. Untested hypothesis: the per-batch COVERAGE decode rewards
+   readings that act as a TIME basis (one bump per eye spans a short record's variation), together with decorrelation.
+   Next single test candidates: coverage off (lambda_recon 0), or fewer eyes (K 8 ~ the number of memories).
+
+**CORRECTION to F-61 item 4 and to the agent's reading of `.tmps/qg_inspect/field_shift.png` (2026-12-04, user asked
+"you saying the dynamic changes after the red line?"): it does NOT.** Null test (session tmp `null_split.py`): the share
+of the next 243 days' anomaly energy that is a mean shift against everything before is 63-67 % at a split at day 182,
+64-65 % at day 243, 59-65 % at day 365 and 57-63 % at the red line (day 487) — the truth slice is not special. Window
+variability (rms about the window's own mean, layer 0) 30.8 (days 0-243), 30.8 (243-487), 31.3 (487-730). So "the last
+8 months sit in a different state" and "the slow oscillation stops after the line" were wrong: the flow is slow
+(~48-day memory, slower wandering beyond), so ANY 8-month stretch is ~60 % "away" from the preceding mean. The PCA view
+was training-fitted (it swings most inside training by construction). Gyre-mean vorticity (layer 0) is flat over the
+whole record. Consequence: the trained eyes' drift at the line is the eyes MEMORIZING the 487 training days (masks tuned
+so the training sums stay steady except one episode), not a change of the field. Prediction, not run: eyes trained on
+[0, 1460) would start drifting at day 243.
+
+### F-63. Time-ordered (streaming) batches remove the time-splitting: eye readings become ordinary ocean signals; but the masks never settle, eyes correlate over the whole record, and the truth decode stays negative (2026-12-04)
+
+Run `.tmps/runs/qg_l1_stream_seed0` = `config_qg` (re-matched weights) + `batch_mode: stream` (128 snapshots one day
+apart = a 128-day stretch, advancing one snapshot per step, wrapping; B3a). Figures `<run>/figs_qg/` (qg_eyes,
+qg_dynamics incl. `dynamics.gif`, `eye_series_raw.png`, `stability.png`).
+
+| | random batches (`qg_l1_seed0`) | streaming (`qg_l1_stream_seed0`) |
+|---|---|---|
+| episode share median [min-max] (untrained refs 0.3-0.5) | 0.91 [0.89-0.95] | **0.51 [0.28-0.75]** |
+| median amp_ratio | 0.021 | 0.036 |
+| cells layer 0/1/2 | 0.64/0.22/0.14 | 0.73/0.17/0.10 |
+| decode R² train/truth L0, L1, L2 | 0.98/−0.97 0.99/−1.69 0.99/−1.74 | 0.81/−1.43 0.82/−1.86 0.84/−1.39 |
+| eye-eye median |corr| over the whole training slice | 0.02 | 0.41 |
+| mask IoU vs previous copy (250 steps) at the end | 0.992 | 0.89 (flat ~0.92 throughout) |
+
+1. **No more one-episode eyes:** every reading wanders and oscillates (30-60-day swings + slow drift) through training,
+   and keeps the same character on the truth slice (`eye_series_raw.png`). Training decode drops 0.98 → 0.82: the eyes
+   no longer memorize the training days.
+2. **The masks never settle:** ~8 % of active cells change every 250 steps for the whole run; overlap with the final
+   masks grows linearly. The eyes follow the window they are currently on (the last step's window = days ~260-388),
+   so "the" eye depends on where the stream stopped.
+3. **Eyes are decorrelated only within a 128-day stretch** (off-diag corr² 0.03 in-batch), not over the record
+   (median |corr| 0.41) -> partly redundant as a set; the ridge decode on truth stays negative (PCA-16: +0.15/+0.25).
+4. Masks still speckled; layer 2 barely used (0.10). Training log: energy/size hinges inactive from step ~1000;
+   slowness 0.097 at lag 12 inside the stretch.
+
+### F-64. Whole-trajectory training (user rule B3b): stable, decorrelated eyes with mostly ongoing oscillations; 4 of 16 eyes still one-episode, and the oscillations live in the always-seen second half of training and stop on the truth slice (2026-12-04)
+
+Run `.tmps/runs/qg_l1_traj_seed0` = `config_qg` with `batch_mode: trajectory`, t0 per step in days 0-243. Figures
+`<run>/figs_qg/` (qg_eyes, qg_dynamics).
+
+| | random (`qg_l1_seed0`) | 128-day stream (F-63) | whole trajectory |
+|---|---|---|---|
+| episode share median [min-max] | 0.91 [0.89-0.95] | 0.51 [0.28-0.75] | 0.53 [0.42-0.90] |
+| median amp_ratio | 0.021 | 0.036 | 0.018 |
+| cells layer 0/1/2 | 0.64/0.22/0.14 | 0.73/0.17/0.10 | 0.65/0.21/0.14 |
+| decode R² train/truth L0, L1, L2 | 0.98/−0.97 0.99/−1.69 0.99/−1.74 | 0.81/−1.43 0.82/−1.86 0.84/−1.39 | 0.96/−0.67 0.98/−1.22 0.98/−0.95 |
+| eye-eye median |corr| (training) | 0.02 | 0.41 | 0.02 |
+| mask IoU vs previous copy at the end | 0.992 | 0.89 | 0.990 |
+
+1. Best of the three: masks settle, eyes stay decorrelated over the record, truth decode least negative (still below
+   PCA-16 +0.15/+0.25).
+2. 12/16 eyes carry ongoing 30-60-day oscillations through training; 4 (eyes 9-12) are still one-episode readings.
+3. Several eyes' oscillations GROW toward days ~250-487 and stop at the red line (eyes 2, 3, 8, 14, 15), replaced by
+   smooth drift on the truth slice. The field does not change at the line (F-61 correction), so this is still a fit to
+   the training trajectory. Note: with t0 in days 0-243, days 243-487 are in EVERY step's trajectory while day 0 is
+   only in the steps that start there -> the second half of training is weighted more, and that is where the fitted
+   oscillations sit (reading, untested).
+4. Masks still speckled; layer 2 share 0.14.
+5. **Addendum (2026-12-04, user: "the field dynamics is dying like that?") — it is not.** Band-pass 20-80 days over the
+   whole record, rms test/train (session tmp `band.py`): field cells (active half) median 0.97 / 1.08 / 1.28 (layers
+   0/1/2); untrained init masks 0.63-1.46 (typ. ~1.1); random speckle masks with the trained eyes' cell counts
+   0.37-1.68 (typ. ~1.2); TRAINED eyes 0.37-1.14 (typ. ~0.63). The ocean keeps oscillating; only the trained sums lose
+   ~40 % of their oscillation on the test slice -> the masks are still partly fitted to the training trajectory's
+   eddy positions (not a code effect: the same reader produces all rows).
+6. **Why the eyes' oscillation dies at the truth slice (2026-12-04, user: "check why dynamics are dying out from start
+   of test phase") — the eyes picked cells that happened to swing IN PHASE during training.** 20-80-day variance of
+   each eye = own-cell part (sum m² var) + cross-cell part (sum m_i m_j cov). Trained eyes: the own-cell part GROWS
+   on truth (rms ratio 0.94-1.37, typ. 1.2, the ocean is livelier there), but 90-98 % of the training oscillation is
+   cross-cell, and that part falls to 0.10-0.44 of its training variance (eyes 3, 8, 11: 0.14, 0.18, 0.10); only eyes
+   5-7 keep it (0.9-1.3). Init masks: cross-cell variance test/train 0.3-3.7 (typ. ~1.4), no loss. Rolling 90-day
+   band rms (trained eyes, median / training rms) TRACKS HOW OFTEN TRAINING SAW EACH DAY: ~0.6-0.8 on days 30-150
+   (in few trajectories), ~0.9-1.0 on days 243-487 (in every trajectory), 0.36-0.40 on the never-seen truth; the
+   drop begins as the window reaches the red line, no cliff inside training. Reading: the terms that reward signal
+   (energy floor / coverage / slowness) are satisfied by choosing cells whose sample covariance is positive on the
+   ~10 independent 50-day swings of the training record; those covariances are partly chance and do not hold out.
+   Overfitting of the cell-cell covariance, weighted toward the always-seen days (confirms item 3's reading). The
+   field is not dying. Figure `.tmps/runs/qg_l1_traj_seed0/figs_qg/oscillation_decay.png` (edge rises in panel 2 =
+   FFT wraparound); script session tmp `decay_mech.py` (not kept). Implication, not tested: anything that limits the
+   masks' freedom to pick covariance (smoother / fewer-cell / spatially regular masks, or a held-out-days check during
+   training) should help; equal coverage of training days (t0 over the whole slice, or wrap) would remove the
+   weighting part.
+
+### F-65. One fixed batch = the whole training slice every step (user, 2026-12-04): eyes train cleanly, but on the truth slice all 16 readings become ONE common slow drift (|corr| 0.97) and the decode is the worst so far (2026-12-04)
+
+Run `.tmps/runs/qg_l1_onebatch_seed0` = `config_qg` + `train.traj_t0_max=0` (start fixed at 0 -> idx = [0, t_fit - lag)
+every step: no sampling, no mixing; no code change, spectral windows are off). Test = snapshot 2920 on, the step right
+after training. Figures `<run>/figs_qg/` (qg_eyes, `eye_series_raw.png`, `dynamics.gif`, `oscillation_decay.png`).
+1. Training clean: energy floor met (e/e_ref 1.00-1.47), sizes 10273 -> 200 cells, |corr| median 0.01, masks settled
+   (IoU vs previous copy 0.996).
+2. Truth slice: every eye leaves its training level in a smooth monotone drift for ~120 days, then plateaus near day
+   620; oscillations mostly gone. The 16 drifts are ONE movement: eye-eye |corr| median 0.97 (training 0.01), first
+   common mode = 98 % of the departure, median departure 5.9 training std. (Whole-trajectory run F-64: 0.83 / 94 % /
+   3.0 std.) Decode R² train/truth 0.98/−4.39, 0.99/−5.54, 0.995/−4.40 (L0/1/2) — worse than F-64 (−0.67/−1.22/−0.95).
+3. 20-80-day swing (median eye, 90-day windows / training rms): ~0.95 over days 50-300, then FALLS INSIDE TRAINING to
+   ~0.55 by day 400 and 0.35-0.40 on truth, with every day now equally seen -> the day-weighting reading of F-64 item 6
+   is not the main cause. Cross-cell (in-phase) part on truth: 7 eyes keep it (0.9-1.4 of training variance), 9 lose
+   it (0.20-0.43).
+Reading (untested): decorrelating 16 eyes over ONE fixed 487-day record lets the masks cancel, in-sample, the slow
+shared wander that every cell carries; after the record ends that wander points in a direction no mask was tuned
+against, so it enters every eye at once and swamps the oscillations.
+Addendum (user: "eyes are binary non-negative masks ... the kernel is oscillating, not converging"). Checked on the 33
+mask copies (session tmp `mask_conv.py`, figure `<run>/figs_qg/mask_convergence.png`):
+- NOT binary: sigmoid(logit/temp) with temp 1.0 throughout (temp0 = temp1 = 1, no anneal). Most weight is faint: the
+  small eyes are spread low values, not cell sets — cells > 0.5 per eye 9668 ... 217, 264, 18, 3, 2, 3, 0 (eyes 9-15);
+  their nominal 200-1000 cells are sums of weights < 0.5.
+- Not converged, but not oscillating either: after step 500 every eye keeps changing at a near-constant ~0.3 % of its
+  weight per 250 steps to the end (a bump to 1.3 % at steps 5000-5500); distance to the final mask falls monotonically
+  (no return to earlier states).
+- The test drift is made early and does not come from the changing masks: readings over the whole record with FROZEN
+  masks of each copy give test departure / truth |corr| = 1.2 / 0.68 (init), 11.4 / 0.97 (step 1000), then 10.0, 9.7,
+  8.9, 8.0, 7.1, 6.4, 5.9 / 0.97 (step 8000). Every copy, frozen, drifts on truth.
+
+### F-66. Binary straight-through eyes (user, 2026-12-04): truth decode up from −4..−5.5 to ≈ 0, the common test drift weakens; but the masks never converge (they keep flipping), and the clean training oscillations stop AT the red line (2026-12-04)
+
+Run `.tmps/runs/qg_l1_ste_seed0` = `config_qg` with `model.binary: ste` (new: `src/models/encoder.py`, forward mask =
+sigmoid > 0.5, gradient = sigmoid's; default `soft` unchanged) and `train.traj_t0_max: 0` (one fixed whole-slice
+batch, F-65). Figures `<run>/figs_qg/` (qg_eyes, `eye_series_raw.png`, `dynamics.gif`, `mask_convergence.png`,
+`oscillation_decay.png`).
+
+| | soft, one batch (F-65) | binary STE, one batch |
+|---|---|---|
+| decode R² train/truth L0, L1, L2 | 0.98/−4.39 0.99/−5.54 0.995/−4.40 | 0.98/**+0.13** 0.99/−0.12 0.995/−0.09 |
+| truth departure (training std) / eye-eye |corr| on truth | 5.9 / 0.97 | 2.1 / 0.58 |
+| eye-eye |corr| training | 0.01 | 0.01 |
+| mask change per 250 steps (late) | ~0.3 % | ~3-200 % of the eye's cells, no trend |
+| IoU vs previous copy at end / vs final at step 4000 | 0.996 / 0.94 | 0.854 / 0.54 |
+| cells per eye | soft counts 10273 -> 200 (small eyes = faint hazes) | true cells 10774 -> 116 |
+
+1. Masks are 0/1 (histogram: two spikes). Eyes 8-15 sit 73-97 % in layer 0; smallest eyes are real cell sets.
+2. Training readings: large, regular 60-100-day oscillations in eyes 0-11. On truth they STOP within days of the red
+   line (eyes 3, 6, 9, 11 sharpest) and become a slow drift. In-phase (cross-cell) part = 0.73-0.99 of training
+   oscillation; on truth it falls to 0.06-0.16 of its training variance in eyes 2, 3, 4, 6, 10 (median eye 90-day band
+   rms 0.37-0.40 of training on truth, ~0.9-1.0 on days 150-270).
+3. The masks do not converge: per-copy change stays high to step 8000 (user's "the kernel is oscillating, not
+   converging" holds for binary eyes; for the soft eyes it was a slow monotone creep, F-65 addendum).
+Reading (agent, untested): 2908 training snapshots against 49 923 cells -> the mask has more freedom than the record
+has samples, so the losses can SHAPE each reading's training series (smooth, large, decorrelated) out of chance cell
+combinations; nothing constrains the same combination after the record ends. Binary masks restrict that freedom
+(hence the better truth decode) but not enough, and the flipping says the objective has no single optimum on this
+record.
+
+### F-67. Train-until-stable (binary STE, one batch, up to 100 000 epochs): the eyes NEVER stabilize, and what they converge to is not a mask but a reading — the cosine harmonics of the training interval, n = 1..16, one per eye (2026-12-04)
+
+User: "the training should be converged by multi epoch ... do multi epoch until the kernel is stable. It seems that
+kernel changes to make oscillation." New: `train.stop_change / stop_every / stop_patience` (train.py; off by default):
+stop once no eye flips > 0.1 % of its cells per 250 steps for 8 checks. `config_qg`: max_steps 100000 (cap),
+snap_every 1000. Run `.tmps/runs/qg_l1_ste_stable_seed0`; figures `<run>/figs_qg/` (qg_eyes, `eye_series_raw.png`,
+`dynamics.gif`, `mask_convergence.png`, `reading_across_epochs.png`); session tmp `same_reading.py`.
+1. **No convergence in 100 000 epochs:** median eye flips 21-60 % of its cells per 250 steps throughout (max eye
+   1-3x its size, once 31x); loss flat (L 0.014-0.015) the whole time. Truth as at 8000 epochs (F-66): decode R²
+   +0.12/−0.05/−0.01, departure ~1.7 std, |corr| 0.5-0.8 for every copy.
+2. **The cells change, the reading does not:** copies 1000 epochs apart keep only 18-70 % of the cells (IoU) but the
+   training reading correlates 0.95-1.00. Over 92 000 epochs the large eyes keep their reading (0.85-0.97) with
+   IoU 0.53-0.69; small eyes drift to other readings. Many cell sets give the same training series -> the masks
+   wander inside that set; the objective fixes the READING, not the cells.
+3. **The reading is the interval's Fourier basis:** best match of each eye's training series with cos(nπt/T_fit),
+   n = 1..40: n = 13, 8, 15, 14, 16, 10, 12, 11, 9, 7, 4, 5, 6, 2, 1, 3 (every n from 1 to 16 exactly once),
+   r 0.65-0.93 (eyes 2, 3: 0.93, 0.92). Soft one-batch eyes (F-65): scattered n, r 0.37-0.69. (Init masks reach
+   r 0.61-0.97 with low n, because slow drift looks like cos(πt/T); the 1..16 permutation is the signature.)
+   This is the textbook SFA free-response result: slowness + decorrelation on a fixed interval, given enough freedom
+   (49 923 cells vs 2908 snapshots), yields cos(nπt/T) — a property of the training WINDOW, not of the ocean. It ends
+   at the window's end, which is why the oscillations stop exactly at the red line (F-64 .. F-66).
+User's hypothesis confirmed: the kernel changes to MAKE the oscillation.
+
+### F-68. Ternary (−1/0/+1) straight-through eyes (user test, 2026-12-04): no stationary signal — the level stays, the training-window oscillations stay and stop at the red line, training is less healthy and the truth decode worse than binary (2026-12-04)
+
+Run `.tmps/runs/qg_l1_tern_seed0` = `config_qg` + `model.binary=ternary` (new mode in `src/models/encoder.py`:
+tanh rounded at ±0.5 forward, tanh gradient; breaks D-005's non-negativity on purpose, a test) + `max_steps=8000`,
+`snap_every=250` (as F-66). `qg_eyes` made sign-aware (|mask| counts, −1..+1 colours, same-sign IoU); stability check
+in train.py now compares rounded masks (identical for binary). Figures `<run>/figs_qg/`.
+
+| | binary STE, 8000 (F-66) | ternary STE, 8000 |
+|---|---|---|
+| decode R² truth L0, L1, L2 | +0.13 −0.12 −0.09 | −2.06 −2.96 −2.98 |
+| truth departure (training std) / eye-eye |corr| truth | 2.1 / 0.58 | 2.0 / 0.75 |
+| eye-eye |corr| training median / max | 0.01 / 0.09 | 0.02 / 0.70 |
+| cosine signature (distinct n of 16, r) | 14, r 0.53-0.93 | 12, r 0.45-0.86 |
+| loss at end | 0.014 | 29.5 (size term 2.1 × 14: eyes 12, 14, 15 off the ladder, 2813-14541 cells) |
+| IoU vs previous copy at end | 0.85 | 0.45 |
+
+1. The level is NOT cancelled: amp_ratio 0.01-0.18, |mean| up to 1.75e6. Nothing in the loss asks for a zero level, and
+   the energy floor (second moment, D-037) counts the level as signal, so the signs build a larger level, not a
+   difference reading.
+2. Eyes 0-8 carry the same clean training-window oscillations as binary, ending at the red line (`eye_series_raw.png`);
+   truth = slow drift. Masks flip even more (cells kept between copies 0.04-0.68).
+3. As predicted before the run: signs add freedom; they neither remove the made-up oscillations nor the drift.
+
+### F-69. Variance-following binary eyes, no shape term (user, 2026-12-04): best truth decode so far (≈ PCA-16), the cells do favour high variance, but the readings are now the LOWEST training-window cosines (n = 1–6) with duplicate eyes, and the masks never settle (~79 % of cells flip per 250 steps)
+
+User: "from the loss, remove explicit shape and let it follow the high-variance region; return to binary non-negative
+mask". New: `train.energy_mode: reward` (train.py; default `floor`): l_energy = −mean log(e_i/e_ref), no ceiling, on the
+centred variance (`signal_moment: variance`, the level no longer counts). Run `.tmps/runs/qg_l1_varfollow_seed0` =
+`config_qg` + `model.binary=ste train.energy_mode=reward train.signal_moment=variance train.lambda_size=0
+train.lambda_energy=0.24` (agent's weight: reward pull = decorrelation pull at init, grad report
+`.tmps/grad_report/qg_reward/`; at 7.2 it was 30x). One fixed batch, train-until-stable, cap 100 000. Figures `<run>/figs_qg/`.
+1. Never stable: median eye flips ~79 % of its cells per 250 steps for all 100 000 steps (F-67: 21–60 %); IoU vs previous
+   copy 0.43. Loss flat from step ~1000. Masks are exact 0/1 speckle, 5335–6683 cells each, every eye 0.60–0.67 / 0.22 /
+   0.13–0.18 by layer.
+2. Variance is followed as a CELL choice: selected cells' temporal std / domain mean 1.58 / 2.04 / 1.51 (layers 0/1/2);
+   e/e_ref 0.06–0.50. Not as regions: speckle over the whole basin, denser on the jet.
+3. Readings = clean cos(nπt/T_fit), n = 5,2,3,4,2,6,2,2,1,2,1,4,1,3,1,3 (r 0.95–0.99 except eyes 6, 7: 0.70, 0.74); flat
+   after the red line. Duplicate eyes (|corr| > 0.95): {8,10,12,14}, {1,4,9}, {2,13,15}, {3,11}; off-corr² 0.16.
+4. Truth decode R² L0/L1/L2 = +0.22 / +0.17 / +0.15 (binary F-66 +0.13/−0.12/−0.09; PCA-16 +0.25/+0.15/+0.15).
+Reading (agent, untested): the reward builds large high-variance cell sets, which average like PCA (hence the decode);
+slowness still selects the window's cosines, now the lowest ones, and the reward outweighs decorrelation, so several
+eyes share one cosine. Flipping: many 6000-cell sets give the same sum, and the gradient keeps swapping cells.
+Addendum (user: "why is the kernel still varying during test?" — it is not: the whole record, truth included, is read
+through the final frozen mask; the masks move only in training. User then asked for the development over training).
+Probe `src/probes/qg_mask_evolution.py` -> `<run>/figs_qg/mask_evolution.gif` (101 copies, every 1000 steps; kept /
+new / dropped cells), `mask_evolution_curves.png`, `mask_evolution_strip.png`.
+5. Two phases: the masks FORM in the first ~2000 steps (IoU drops to ~0.1, reading corr with final 0.6–0.8 -> 1.0), then
+   a steady state: IoU 0.43 for every eye to step 100 000 while each copy's training reading correlates 0.98–1.00 with
+   the final one (one eye 0.88–0.98).
+6. The churn is mostly the deep layers. Copies from step 10 001 on, median eye: layer 0 has a FIXED core of 1855
+   always-on cells (the shape is visibly the same from step ~14 000) plus 5238 flickering cells (on 30 % of the
+   time), IoU 0.61; layer 1: 118 fixed, 4760 flicker (on 16 %), IoU 0.27; layer 2: 3 fixed, 5102 flicker (on 13 %),
+   IoU 0.13. Reading (agent, untested): with no per-layer scaling (A5) layers 1–2 are 7x / 50x weaker, so their cells
+   barely change the sum; the loss does not care which of them are on, and the straight-through updates flip them at
+   random. The eye = a stable layer-0 core + a cloud of undetermined cells.
+
+### F-70. More eyes (K 32, 64) with the F-69 setup (user, 2026-12-04): nothing gained — the same ~6 directions, the extra eyes are duplicate copies of the same low training-window cosines, truth decode unchanged and falling behind PCA-K
+
+User: "it is not bad, increase K and test it". Runs `.tmps/runs/qg_l1_varfollow_K{32,64}_seed0` = F-69 command +
+`model.K=32 / 64` (everything else unchanged, incl. lambda_energy 0.24). Figures `<run>/figs_qg/` (qg_eyes, qg_dynamics,
+qg_mask_evolution). PCA-K reference and distinct-reading count: session tmp `pca_ref.py`, `distinct.py` (same ridge decode
+as qg_eyes).
+
+| K | truth decode R² L0/L1/L2, eyes | PCA-K | distinct readings (groups at |corr| 0.95) | participation ratio | cosine n used |
+|---|---|---|---|---|---|
+| 16 (F-69) | 0.22 / 0.17 / 0.15 | 0.25 / 0.15 / 0.15 | 8 | 4.6 | 1–6 |
+| 32 | 0.22 / 0.16 / 0.15 | 0.27 / 0.18 / 0.17 | 9 | 4.6 | 1–6 (28/32 eyes r > 0.9) |
+| 64 | 0.23 / 0.16 / 0.16 | 0.30 / 0.18 / 0.18 | 9 | 4.5 | 1–6 (60/64 eyes r > 0.9) |
+
+1. Extra eyes copy existing ones: at K 64, 19 eyes read cos(πt/T), 16 read n = 2, 14 read n = 3. Mask dynamics as K 16
+   (forming in ~2000 steps, then IoU 0.43 per copy, reading corr with final ≈ 1).
+2. PCA itself gains little with K on truth (0.25 -> 0.30 in layer 0): the record limits any linear basis (F-61
+   correction), but the eyes do not even take that small gain.
+Reading (agent, untested): the variance reward outweighs decorrelation (λ_energy 0.24 matched at K 16; the
+decorrelation term is a MEAN over pairs, so each pair's push weakens as K grows), and slowness keeps every eye on the
+slowest training-window cosines; nothing pushes an eye to a new direction once n = 1–6 are taken.
+(The slowness part of this reading is wrong: see F-71.)
+
+### F-71. Loss reduction (user, 2026-12-04): slowness was not the cause — removing it changes nothing; reconstruction + variance alone collapses all eyes onto one reading; and the cosine readings that "stop at the red line" are the RECORD's own basis — PCA does exactly the same (CORRECTS F-67's reading and the agent's diagnosis)
+
+Runs (K 16, F-69 setup, other weights unchanged): `.tmps/runs/qg_l1_noslow_seed0` (`lambda_slow=0`) and
+`.tmps/runs/qg_l1_recvar_seed0` (only coverage 0.3 + variance reward 0.24: slow, white, var hinge, size = 0). Session tmp
+`distinct.py`, `pca_cos.py`.
+
+| | truth decode R² L0/L1/L2 | distinct readings / participation ratio | cosine n |
+|---|---|---|---|
+| F-69 (with slowness) | 0.22 / 0.17 / 0.15 | 8 / 4.6 | 1–6 |
+| no slowness | 0.22 / 0.16 / 0.15 | 8 / 4.6 | 1–6 (same multiset) |
+| coverage + variance only | 0.21 / 0.18 / 0.15 | **1 / 1.0** (all |corr| 1.00) | all n = 1 |
+| PCA-16 | 0.25 / 0.15 / 0.15 | 16 | 1, 2, …, 16 in order |
+
+1. Slowness is irrelevant in the variance-reward setup: its pull was already ~1 % of decorrelation (grad report:
+   0.46 × |g_slow| / |g_white| = 0.010). The agent's "slowness makes the window cosines" diagnosis was wrong here.
+2. Without decorrelation, the variance reward (pull ~10x coverage at 0.24 vs 0.3) sends all 16 eyes to the same
+   high-variance cells: one reading, the slowest trend. Coverage at this weight does not separate them. The truth
+   decode is still 0.21 -> this R² hardly distinguishes 1 direction from 6 on this record.
+3. **PCA-16 scores of the training slice ARE cos(nπt/T), n = 1..16 in order (r 0.85–0.97).** A slow red field on a
+   window of ~15 memories has the window's cosines as its Karhunen–Loève basis. So the cosine readings (F-67, F-69, F-70)
+   are not an eye artefact: any decorrelated basis fitted on this record gives them. PC1–6 hold 35/21/15/8/5/4 % of the
+   anomaly variance (PC1–16 97.8 %).
+4. **PCA also "stops at the red line":** 20–80-day band rms truth/training of the projected PC scores 0.49, 1.49, 0.90,
+   then 0.08–0.36; the no-slowness eyes 0.22–0.64. The oscillations ending at the line (F-64..F-70) are what a
+   training-fitted basis does on this record, eyes or PCA.
+Reading (agent): the eyes' real shortfall against PCA is REDUNDANCY (6 directions of 16), not the cosines; and the
+record (2 years, ~15 memories, truth ~60 % a slow shift) caps any linear basis near R² 0.3.
+
+### F-72. Variance + coverage + decorrelation, balanced, K 32 (user, 2026-12-04: "I want to see even small kernels can get information"): best eyes so far (layers 1–2 above PCA-32, 13 distinct readings) — but NO small eye forms: every eye is a ~1900-cell layer-0 core plus ~3700 randomly flickering cells
+
+Run `.tmps/runs/qg_l1_3terms_K32_seed0`: F-69 setup + `model.K=32 train.lambda_slow=0 train.lambda_var=0
+train.lambda_energy=0.18 train.lambda_white=1 train.lambda_recon=5.1` (weights by the agent: each term's pull = the
+decorrelation pull at init, grad report `.tmps/grad_report/qg_K32_3terms/`: energy 5.47, recon 0.197 per unit λ).
+New probe `src/probes/qg_eye_info.py` (per eye: cells, layer shares, std of its cells, UNIQUE information = drop-one
+loss of the ridge decode of all 3 layers, each unit-scaled) -> `<run>/figs_qg/eye_info.{png,txt}`.
+1. Truth decode R² L0/L1/L2 0.246 / 0.190 / 0.180 (F-70 K 32: 0.224 / 0.160 / 0.154; PCA-32 0.274 / 0.175 / 0.167).
+   Distinct readings 13 (F-70: 9), participation ratio 5.3 (4.6); still cosines n = 1–6.
+2. No small eyes: cells per eye 5124–6404 (F-70 K 32: 5343–6468). Unique R² on truth −0.001..+0.013 (one eye 0.013,
+   most 0.000–0.005); no relation to size within this narrow range.
+3. Each eye = a stable core (on in ≥ 95 % of copies after step 10 000) of 1787–2147 cells (layer 0 1810, layer 1 99,
+   layer 2 4, medians) + ~3700 cells on at any time out of ~14 700 that flicker.
+Reading (agent, untested): the optimizer is Adam (lr 0.05), which scales every logit's step to ~lr however small its
+gradient. Cells the loss does not care about (most of layers 1–2, edge cells of layer 0) therefore random-walk across
+the 0/1 edge; at any time ~25 % of them are on. That floor of random cells gives every eye the same ~5500-cell size,
+so no eye can be small, whatever the loss. A fix that is not a shape term: let unimportant cells rest at "off"
+(plain SGD, or Adam with a large eps, or a tiny uniform per-cell cost).
+Addendum (user: "so basically all eyes give a stationary signal?"; session tmp `stationary.py`): yes in effect — every
+eye carries only the slow part. Variance share at periods > 120 days: eyes 0.98 (0.73–1.00) training, ~1.0 truth;
+20–80-day (eddy) share 0.00 (truth max 0.02). Single active layer-0 cells: slow 0.88 / 0.68, eddy 0.03 (up to 0.14 /
+0.54). Eye std truth/training 0.26 (cells 0.62): large slow swings in training (window cosines), nearly flat on truth.
+Summing ~5500 scattered cells cancels out-of-phase eddies; only the basin-wide drift survives. Small eyes would be
+needed to see eddies -> the SGD / let-cells-rest test of item 3 is also the test of whether eyes can see dynamics.
+(The "small eyes would see eddies" part is wrong: F-73 — even single cells are ~97 % slow.)
+
+### F-73. "What do their children give?" (user, 2026-12-04): layer 2 as built gives NO children on QG (all 32 eyes labelled cyclic with synthetic-step windows), and untrained spatial children carry nothing new — because the QG field itself is slow down to a single cell
+
+Session tmp `child_peek.py`, `patch_scale.py`; parent run `qg_l1_3terms_K32_seed0` (F-72).
+1. `train_layer2.py` is synthetic-only (`generate_field`) and splits only NON-cyclic eyes. The labeller on the 32 QG eyes:
+   32 cyclic (p_long 0.97–1.00). Its windows are synthetic steps: horizon h_long 64 steps = 11 days on QG, against a
+   ~48-day memory (F-60), so every slow reading is "predictable" -> nothing would be split. Element C (family measure
+   re-read in days) is the open decision.
+2. No-training peek: each eye's cells split into 4 spatial clusters (k-means on position; children sum to the parent
+   exactly) -> 128 children of 726–2110 cells: slow share 0.98, eddy (20–80 d) share 0.00 (truth max 0.21), all
+   labelled cyclic, participation ratio 5.1 (parents 5.3); truth decode 0.127 / 0.097 / 0.153 (parents 0.246 / 0.190 /
+   0.180: more inputs, overfit).
+3. Compact square layer-0 patches on the active quarter of cells (40 each): eddy share median 0.03 (1 cell), 0.01 (2x2),
+   0.00 (4x4 and larger); slow (> 120 d) share 0.87 -> 0.99. **The field is slow-dominated at every scale**, so the eyes'
+   "stationary-looking" readings (F-72 addendum) are mainly the field, not the eye size; smaller eyes or children would
+   not reveal eddy dynamics in variance terms. Family distinctions on QG will be among SLOW motions (tens to hundreds
+   of days), which is what element C must set the windows for.
+
+### F-74. First QG layer 2 (user, 2026-12-04: "use 48 days horizon and split every eye"): children take all 4 families, but only the stationary ("slow") children are new — small level-heavy pieces that keep the 30–60-day wiggle; cyclic and noise children are the same window cosines, the family measure overfits this record, and the children decode truth worse than the parents
+
+Code: `train_layer2.py` reads QG (parent's `data.source`), new `layer2.split: all` (default `noncyclic`), empty truth
+keys for QG; `predictability.py` new `pred.g_floor` (default null; 0 = floor g at 0 inside the chaotic hinge only).
+Run `.tmps/runs/qg_l2_3terms_K32_seed0` = `train_layer2 --config-name config_qg layer2.parent_run=<qg_l1_3terms_K32_seed0>
+layer2.split=all train.spectral.pred.h_long=288 train.spectral.pred.g_floor=0 layer2.lambda_div=0.068
+layer2.lambda_copy=155` (8000 steps). New probe `src/probes/qg_children.py` -> `<run>/figs_qg/children_{families,
+series,maps}.png`, `children_summary.txt`.
+0. Why g_floor (agent's fix, not asked): with only h_long changed, g on the readings is −1 .. −4000 (the RFF ridge
+   overfits a ~15-memory record) and the chaotic hinge made the family loss 3111 (|g_family| 2.0e3 vs 1.4e-2 on the
+   synthetic). Scaling ALL windows x4.5 (s_short 9, s_long 36, h_gain 99) did not help (g median −5..−7, p_long
+   median −0.4..−0.7). With the floor: family loss 0.58, |g_family| 1.2e-2; sibling weights re-matched by the
+   synthetic ratios (div 0.98, copy 0.99 of the family pull) -> 0.068 / 155.
+1. Parents with the 48-day horizon: 14 cyclic, 18 noise. All 32 split, 128 children, none faded; max sibling |corr|
+   0.90 (= copy_thr). Families: slow (stationary) 51, cyclic 36, fast (chaotic) 3, noise 38; 28 parents have 3
+   families among their children, 3 have 4.
+2. **Slow children are the only new reading:** median 466 cells (others ~2000), level-dominated (e.g. 5.8e4 ± 0.2e4),
+   carrying visible 30–60-day wiggles (eddy share 0.10 training / 0.03 truth; every other family 0.00). Placed south of
+   the jet and in the north-west (`children_maps.png`). They drift down on the truth slice.
+3. Cyclic and noise children both read the training-window cosines that flatten after the red line; what separates
+   them is p_long, and many noise / fast children have p_long between −20 and −110 (the 48-day ridge forecast is far
+   worse than the mean): the family measure overfits this record. The 3 fast children have g 0.25–0.42 but p_long
+   −30..−110: not chaos, measure failure.
+4. Truth decode from the 128 live children −1.70 / −0.86 / −0.25 (parents 0.246 / 0.190 / 0.180): more inputs,
+   drifting level-heavy children -> overfit.
+Reading (agent): the 2-year record cannot support the predictability-based family typing at these horizons; layer 2
+adds the small stationary pieces, the rest is a re-split of the same slow window modes.

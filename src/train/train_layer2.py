@@ -11,6 +11,9 @@ Loss (children only; the parents are frozen):
   L_copy     no near-copies among siblings: relu(|corr| - copy_thr)^2
 Faithfulness needs no term: the children sum to their parent by construction.
 
+QG (D-060, F-74): a QG parent is read from its own `data.source`; `layer2.split=all` splits every eye (on QG the
+labeller calls the slow readings cyclic, so the D-039 rule would split nothing). Run with `--config-name config_qg`.
+
 Run (one per accepted layer-1 seed; data / seed overrides must match the parent run):
   python -m src.train.train_layer2 seed=0 data.T=10000 train.t_train=8000 \
       layer2.parent_run=$PWD/.tmps/runs/obs_t8000_l1_seed0 hydra.run.dir=$PWD/.tmps/runs/obs_t8000_l2_seed0
@@ -26,6 +29,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.tensorboard import SummaryWriter
 
+from src.data.qg import load_qg_field
 from src.data.synthetic import GenConfig, generate_field, normalize_input
 from src.models.child_encoder import ChildPartition
 from src.probes.family import label_predictability
@@ -61,7 +65,12 @@ def main(cfg: DictConfig) -> None:
     pcfg = OmegaConf.load(os.path.join(L2.parent_run, ".hydra", "config.yaml"))
     if OmegaConf.to_container(pcfg.data) != OmegaConf.to_container(cfg.data) or int(pcfg.seed) != int(cfg.seed):
         raise ValueError("data config / seed differ from the parent run: pass the same data.* and seed overrides")
-    field_np, truth = generate_field(GenConfig(**OmegaConf.to_container(pcfg.data, resolve=True)), seed=int(pcfg.seed))
+    # QG (D-060, user 2026-12-04): the published double gyre, read as the parent run read it; it has no hidden-mode key
+    if str(pcfg.data.get("source", "synthetic")) == "qg":
+        field_np, truth = load_qg_field(pcfg.data.get("qg_path")), None
+    else:
+        field_np, truth = generate_field(GenConfig(**OmegaConf.to_container(pcfg.data, resolve=True)),
+                                         seed=int(pcfg.seed))
     t_fit = int(par["t_fit"])
     field_np = normalize_input(field_np, pcfg.train.get("input_norm", "none"), t_fit)
     field = torch.from_numpy(field_np).to(device)
@@ -72,7 +81,12 @@ def main(cfg: DictConfig) -> None:
     # --- parent families, fixed before training (layer 1 has no vote: the predictability labeller names them) ------
     S_par = par["S"].astype(np.float64)
     parent_label, _ = label_predictability(S_par[:t_fit], pc=sp.pred)
-    split_idx = [k for k in range(K) if parent_label[k] != "cyclic"]
+    # which parents are split: "noncyclic" (D-039, cyclic eyes pass through) or "all" (QG, user 2026-12-04: on QG every
+    # layer-1 eye reads a slow signal the labeller calls cyclic, so the D-039 rule would split nothing)
+    split_rule = str(L2.get("split", "noncyclic"))
+    if split_rule not in ("noncyclic", "all"):
+        raise ValueError(f"unknown layer2.split: {split_rule}")
+    split_idx = [k for k in range(K) if split_rule == "all" or parent_label[k] != "cyclic"]
     print(f"[layer2] parent families: {parent_label} -> split {len(split_idx)} eyes, pass {K - len(split_idx)} cyclic")
 
     nC = int(L2.n_child)
@@ -141,15 +155,21 @@ def main(cfg: DictConfig) -> None:
     faded = np.concatenate([(enc.mass() < float(L2.fade_frac)).flatten().cpu().numpy(), np.zeros(n_pass, bool)])
     parent_idx = np.array([split_idx[i // nC] for i in range(nP * nC)] + enc.pass_idx)
     kind = np.array(["child"] * (nP * nC) + ["pass"] * n_pass)
+    if truth is not None:
+        truth_keys = dict(families=np.array([m["family"] for m in truth["modes"]]),
+                          truth_amp=np.stack([m["amp"] for m in truth["modes"]]),
+                          truth_phi=np.stack([m["phi"] for m in truth["modes"]]),
+                          truth_scale=np.array([m["scale"] for m in truth["modes"]]))
+    else:   # QG: the truth is the held-out time slice, not modes (empty keys, as train.py writes them)
+        H, W = field_np.shape[-2:]
+        truth_keys = dict(families=np.array([]), truth_amp=np.zeros((0, field_np.shape[0])),
+                          truth_phi=np.zeros((0, H, W)), truth_scale=np.zeros(0))
     np.savez("artifacts.npz", S=S_out, masks=masks, q=q_all, roles=np.array(roles), t_fit=np.int64(t_fit),
              p_long=np.concatenate([fin["p_long"].cpu().numpy(), pl_pass.cpu().numpy()]),
              g=np.concatenate([fin["g"].cpu().numpy(), g_pass.cpu().numpy()]),
              kind=kind, parent_idx=parent_idx, faded=faded, parent_label=np.array(parent_label),
              parent_S=par["S"], parent_masks=par["masks"], split_idx=np.array(split_idx),
-             families=np.array([m["family"] for m in truth["modes"]]),
-             truth_amp=np.stack([m["amp"] for m in truth["modes"]]),
-             truth_phi=np.stack([m["phi"] for m in truth["modes"]]),
-             truth_scale=np.array([m["scale"] for m in truth["modes"]]),
+             **truth_keys,
              q_snap=np.stack(q_snaps), masks_snap=np.stack(m_snaps), snap_steps=np.array(snap_steps))
     # check: the children of each split parent add up to the parent's signal (the partition loses nothing)
     rebuild = [np.corrcoef(S_out[:, i * nC:(i + 1) * nC].sum(1), par["S"][:, k])[0, 1] for i, k in enumerate(split_idx)]
