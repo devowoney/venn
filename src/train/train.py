@@ -38,6 +38,14 @@ def _anneal(step: int, total: int, t0: float, t1: float) -> float:
     return float(t0 * (t1 / t0) ** frac)
 
 
+def _grad_norm(term: torch.Tensor, enc: SelectionEncoder) -> float:
+    """How hard a loss term pulls on the eyes: |d term / d parameters| over ALL mask parameters (the per-cell logits,
+    or the region centres and radii). Same number as the logits' gradient norm for free masks; 0 if unrelated."""
+    gs = [g for g in torch.autograd.grad(term, list(enc.parameters()), retain_graph=True, allow_unused=True)
+          if g is not None]
+    return float(torch.sqrt(sum((g ** 2).sum() for g in gs))) if gs else 0.0
+
+
 @hydra.main(version_base=None, config_path="../../config", config_name="config")
 def main(cfg: DictConfig) -> None:
     torch.manual_seed(cfg.seed)
@@ -76,6 +84,8 @@ def main(cfg: DictConfig) -> None:
                            init=cfg.model.init, init_std=cfg.model.init_std,
                            sigma_min=cfg.model.sigma_min, sigma_max=cfg.model.sigma_max,
                            signed=bool(cfg.model.signed), binary=str(cfg.model.get("binary", "soft")),
+                           footprint=str(cfg.model.get("footprint", "free")),
+                           size_fracs=(float(cfg.model.size_max_frac), float(cfg.model.size_min_frac)),
                            generator=torch.Generator().manual_seed(cfg.seed)).to(device)
     opt = torch.optim.Adam(enc.parameters(), lr=cfg.train.lr)
     eye = torch.eye(K, device=device)
@@ -284,10 +294,9 @@ def main(cfg: DictConfig) -> None:
         if cfg.train.lambda_energy:
             loss = loss + cfg.train.lambda_energy * l_energy
         if step == 0 and moment2:   # D-037: how strong the second-moment terms are at init, against L_white (D-019)
-            g_w = torch.autograd.grad(l_white, enc.logits, retain_graph=True)[0].norm()
+            g_w = _grad_norm(l_white, enc)
             for nm, term, lam in [("energy", l_energy, cfg.train.lambda_energy), ("var", l_var, cfg.train.lambda_var)]:
-                g_t = torch.autograd.grad(term, enc.logits, retain_graph=True, allow_unused=True)[0]
-                g_t = float(g_t.norm()) if g_t is not None else 0.0
+                g_t = _grad_norm(term, enc)
                 print(f"[train] second-moment {nm}: |g_white|={g_w:.2e} |g_{nm}|={g_t:.2e} (x lambda {lam}) "
                       f"e/e_ref [{float((e_ch / e_ref).min()):.2f},{float((e_ch / e_ref).max()):.2f}]")
 
@@ -319,6 +328,14 @@ def main(cfg: DictConfig) -> None:
             loss = loss + cfg.train.lambda_recon * l_recon
         else:
             l_recon = torch.zeros((), device=device)
+
+        # --- space coverage (QG, user 2026-12-07): leave no part of the basin unobserved --------------------------
+        # The energy floor and decorrelation keep eyes on strong, distinct signal, so quiet places (a constant level,
+        # a slow trend) end up seen by no eye. The principle is "find a readable signal whatever it is": this term costs
+        # every cell that no eye observes, so eyes that cannot win on the jet move to the quiet interior. 0 = off.
+        l_cover = enc.uncovered().mean()
+        if cfg.train.get("lambda_cover", 0.0):
+            loss = loss + cfg.train.lambda_cover * l_cover
 
         # --- spectral band ladder (D-024) --------------------------------------------------------
         # Needs CONTIGUOUS time, which the pair minibatch above cannot give: a lag-1 pair says
@@ -435,13 +452,13 @@ def main(cfg: DictConfig) -> None:
         # `grad_report_only` stops here, before any update: a measurement, not training.
         if step == 0 and cfg.train.get("grad_report", False):
             terms = {"slow": l_slow, "white": l_white, "var": l_var, "energy": l_energy,
-                     "size": l_size, "recon": l_recon}
+                     "size": l_size, "recon": l_recon, "cover": l_cover}
             rep = {}
             for nm, term in terms.items():
-                gt = torch.autograd.grad(term, enc.logits, retain_graph=True, allow_unused=True)[0]
-                rep[nm] = float(gt.norm()) if gt is not None else 0.0
+                rep[nm] = _grad_norm(term, enc)
             lam = {"slow": cfg.train.lambda_slow, "white": cfg.train.lambda_white, "var": cfg.train.lambda_var,
-                   "energy": cfg.train.lambda_energy, "size": cfg.train.lambda_size, "recon": cfg.train.lambda_recon}
+                   "energy": cfg.train.lambda_energy, "size": cfg.train.lambda_size, "recon": cfg.train.lambda_recon,
+                   "cover": cfg.train.get("lambda_cover", 0.0)}
             print("[grad_report] term | |g| unweighted | lambda | lambda*|g| / |g_white|")
             for nm in terms:
                 print(f"[grad_report] {nm:6s} | {rep[nm]:.3e} | {float(lam[nm]):g} | "
@@ -496,6 +513,7 @@ def main(cfg: DictConfig) -> None:
             writer.add_scalar("mask/count_min", cnt.min().item(), step)
             writer.add_scalar("mask/count_max", cnt.max().item(), step)
             writer.add_scalar("loss/recon", l_recon.item(), step)
+            writer.add_scalar("loss/cover", l_cover.item(), step)
             writer.add_scalar("loss/band", l_band.item(), step)
             writer.add_scalar("loss/line", l_line.item(), step)
             writer.add_scalar("loss/mem", l_mem.item(), step)
@@ -550,7 +568,7 @@ def main(cfg: DictConfig) -> None:
             writer.add_scalar("grad_norm", float(gnorm), step)
             print(f"  step {step:5d} | L={loss.item():.4f} slow={l_slow.item():.5f} "
                   f"offcorr2={l_white.item():.4f} energy={l_energy.item():.4f} "
-                  f"recon={l_recon.item():.4f} size={l_size.item():.3f} "
+                  f"recon={l_recon.item():.4f} size={l_size.item():.3f} cover={l_cover.item():.4f} "
                   f"band={l_band.item():.4f} line={l_line.item():.4f} "
                   f"mem={l_mem.item():.4f} level={l_level.item():.4f} "
                   f"struct={l_struct.item():.4f} | "

@@ -63,10 +63,32 @@ class SelectionEncoder(nn.Module):
     def __init__(self, K: int, V: int, H: int, W: int, temp: float = 1.0, norm: str = "none",
                  init: str = "multiscale", init_std: float = 1.5,
                  sigma_min: float = 1.0, sigma_max: float = 16.0, signed: bool = False,
-                 binary: str = "soft", generator: torch.Generator | None = None):
+                 binary: str = "soft", footprint: str = "free", size_fracs: tuple[float, float] = (0.30, 0.002),
+                 generator: torch.Generator | None = None):
         super().__init__()
         self.temp = temp
         self.signed = signed
+        # "free": every cell has its own logit (D-015). "region" (QG, 2026-12-07): each eye is ONE disc through all
+        # layers, described by a centre and a radius only. On QG a free mask (~50 000 cells) fitted to ~500 days of a
+        # slow field memorizes where the training eddies happened to sit, and its reading goes flat on truth (F-64..F-71);
+        # fixed compact regions keep their signal there. Three numbers per eye cannot sculpt the training covariance.
+        if footprint not in ("free", "region"):
+            raise ValueError(f"unknown footprint: {footprint}")
+        self.footprint = footprint
+        if footprint == "region":
+            # radii on the size ladder (eye 0 largest, as tgt_cnt in train.py): a disc of radius r covers pi r^2 of
+            # each layer's H*W cells. Centres start spread over the basin; both are learned.
+            frac = torch.logspace(math.log10(size_fracs[0]), math.log10(size_fracs[1]), K)
+            self.log_r = nn.Parameter((frac * H * W / math.pi).sqrt().log())
+            self.centre_raw = nn.Parameter(torch.logit(0.1 + 0.8 * torch.rand(K, 2, generator=generator)))
+            self.register_buffer("yy", torch.arange(H, dtype=torch.float32).view(1, H, 1))
+            self.register_buffer("xx", torch.arange(W, dtype=torch.float32).view(1, 1, W))
+            self.V = V
+            if binary not in ("soft", "ste"):
+                raise ValueError("footprint=region supports binary soft | ste")
+            self.binary = binary
+            self.norm = norm
+            return
         # "soft": the sigmoid itself is the mask (D-015). "ste": the eye IS a set of cells (0/1); the
         # sigmoid only carries the gradient, so cells near the 0.5 edge can still switch in or out.
         # "ternary" (user test 2026-12-04): each cell counts +1, 0 or -1 (tanh rounded at +-0.5, straight-through), so
@@ -96,6 +118,17 @@ class SelectionEncoder(nn.Module):
         tests whether the residual channel correlation is imposed by non-negativity, since a
         non-negative sensor can never cancel a shared positive large-scale mode.
         """
+        if self.footprint == "region":
+            # the disc's edge is a 1-cell sigmoid ramp: in "ste" the eye is exactly the cells inside the disc, and the
+            # ramp only carries the gradient that moves the centre and the radius
+            H, W = self.yy.shape[1], self.xx.shape[2]
+            c = torch.sigmoid(self.centre_raw)                                      # [K,2] in 0..1
+            cy, cx = (c[:, 0] * (H - 1)).view(-1, 1, 1), (c[:, 1] * (W - 1)).view(-1, 1, 1)
+            d = ((self.yy - cy) ** 2 + (self.xx - cx) ** 2 + 1e-6).sqrt()           # [K,H,W] distance to centre
+            soft = torch.sigmoid((self.log_r.exp().view(-1, 1, 1) - d) / self.temp)
+            if self.binary == "ste":
+                soft = (soft > 0.5).to(soft.dtype) + soft - soft.detach()
+            return soft.unsqueeze(1).expand(-1, self.V, -1, -1)                    # same disc in every layer (B2c)
         if self.binary == "ternary":
             soft = torch.tanh(self.logits / self.temp)
             hard = torch.sign(soft) * (soft.abs() > 0.5).to(soft.dtype)
@@ -107,6 +140,23 @@ class SelectionEncoder(nn.Module):
             hard = (soft > 0.5).to(soft.dtype)
             return hard + soft - soft.detach()               # value = hard 0/1, gradient = soft
         return soft
+
+    def uncovered(self) -> torch.Tensor:
+        """How unobserved each cell is [H,W] (0 = inside at least one eye), for the space-coverage term (QG 2026-12-07:
+        eyes should find ANY readable signal, also a quiet level, not only the variable west).
+
+        region: distance from the cell to the nearest disc edge, as a fraction of the basin side. A geometric measure,
+        so an empty corner pulls its nearest disc from any distance (the binary edge's gradient vanishes 2 cells away).
+        free: 1 - the number of masks over the cell, floored at 0, summed over layers' mean.
+        """
+        if self.footprint == "region":
+            H, W = self.yy.shape[1], self.xx.shape[2]
+            c = torch.sigmoid(self.centre_raw)
+            cy, cx = (c[:, 0] * (H - 1)).view(-1, 1, 1), (c[:, 1] * (W - 1)).view(-1, 1, 1)
+            d = ((self.yy - cy) ** 2 + (self.xx - cx) ** 2 + 1e-6).sqrt()
+            gap = (d - self.log_r.exp().view(-1, 1, 1)).min(dim=0).values      # [H,W] distance outside nearest disc
+            return torch.relu(gap) / max(H, W)
+        return torch.relu(1.0 - self.masks().abs().sum(dim=0)).mean(dim=0)
 
     def soft_count(self) -> torch.Tensor:
         """Effective number of selected cells per channel [K]."""

@@ -2226,3 +2226,12 @@ Transcript: `~/.claude/projects/-home-sysadmin-jlee-venn/86d8a251-4fdc-4b0f-8771
   `pred.g_floor` added by the agent because g fell to −4000). Run `qg_l2_3terms_K32_seed0`: children slow 51 / cyclic 36
   / fast 3 / noise 38; only the small stationary children are new (level + 30–60-day wiggle); cyclic/noise = window
   cosines, the measure overfits (p_long down to −110); children decode truth −1.7 (parents +0.25). Next for the user.
+- 2026-12-07: user "kernels never give an interpretable signal in test; need a solution" (F-75): data checks show
+  high-pass does not help (fitted bases memorize training eddy positions) and fixed compact regions keep their signal.
+  New `model.footprint: region` (one disc per eye, learned centre + radius). Run `qg_l1_region_seed0`: readings stay
+  alive on truth (band 1.37, std 1.25 vs free eyes 0.90 / 0.29), but the 16-eye ridge decode fails on truth (−9..−13),
+  discs sit in the gyres more than on the jet, big discs nested. Next for the user.
+- 2026-12-08: user "many pixels unobserved? add eyes for non-variable places; the eye finds any readable signal" (F-76):
+  `train.lambda_cover` (distance to nearest disc), λ 12 matched. Run `qg_l1_region_cover_seed0`: cells observed 0.65 -> 0.97,
+  two eyes read quiet levels, truth signal kept (band 1.43); the western-wall jet separation still unobserved; decode on
+  truth still negative. Next for the user.

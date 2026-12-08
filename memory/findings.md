@@ -2618,3 +2618,69 @@ series,maps}.png`, `children_summary.txt`.
    drifting level-heavy children -> overfit.
 Reading (agent): the 2-year record cannot support the predictability-based family typing at these horizons; layer 2
 adds the small stationary pieces, the rest is a re-split of the same slow window modes.
+
+### F-75. Region eyes (one disc per eye: learned centre + radius, all layers): the readings KEEP their signal on truth — no more flattening at the red line — but the 16-eye linear decode of the field fails on truth (R² −9..−13) and the big discs overlap (2026-12-07)
+
+User (2026-12-07): "always it fails to make a kernel that makes an interpretable signal in test; we need a solution in this
+step". Data checks first (`.tmps/qg_highpass/`, scripts kept there):
+1. **High-pass alone does not fix it** (`hp_check.py`, `summary.txt`, `hp_eofs_scores.png`): PCA-16 fitted on causally
+   high-passed training data (cut 120 / 60 / 30 / 15 days) still swings in training and goes flat on truth; score std
+   truth/train 0.31 (raw) -> 0.50 / 0.32 / 0.16 / 0.18; truth R² L0 0.25 -> 0.13 / 0.07 / 0.04 / 0.02. The EOFs are
+   phase-locked arrangements of the training jet eddies: any basis fitted to the cell-cell covariance of ~500 days
+   memorizes where the eddies happened to be.
+2. **Fixed compact regions keep their signal** (`region_check.py`, `fixed_regions.png`): discs r = 2-16 on the active
+   quarter, 20-80-day band rms truth/train median 1.28-1.33 (speckle of the same size 1.09-1.21).
+   -> the loss of signal on truth is made by the masks' FREEDOM (~50 000 cells vs ~500 days), not by the field.
+Code: `model.footprint: region` (`src/models/encoder.py`, default `free` unchanged): each eye = one disc, the same in all
+3 layers (B2c), mask = cells within radius (binary STE, 1-cell sigmoid edge for the gradient); 3 numbers per eye; radii
+start on the size ladder (eye 0 r ~40 -> eye 15 r ~3), centres random. `train.py`: gradient norms over all mask
+parameters (`_grad_norm`; identical to before for free masks). Grad report at init (`.tmps/grad_report/qg_region/`):
+energy 1.39 x decorrelation, size 0 (ladder met), recon 0.02, slow 0.002 -> config_qg weights kept, ONE change.
+Run `.tmps/runs/qg_l1_region_seed0` = `config_qg` + `model.footprint=region` (100 000 steps, cap reached; median eye
+flips 3 % of its cells per 250 steps = disc-edge jitter; IoU vs final at step 50 000 0.956). Figures `<run>/figs_qg/`.
+Hold-out numbers (`holdout_check.py`, daily readings; band = 20-80-day rms truth/train, std = total std truth/train,
+cos_r = fit to the training-window cosines):
+
+| | band med [min-max] | std | drift (train std) | cos_r | eye |corr| truth |
+|---|---|---|---|---|---|
+| region eyes | 1.37 [0.95-1.67] | 1.25 | 2.33 | 0.75 | 0.60 |
+| free binary, config_qg (F-66) | 0.90 [0.27-1.91] | 0.29 | 1.57 | 0.67 | 0.58 |
+| free 3-term K 32 (F-72) | 1.20 [0.33-1.71] | 0.28 | 0.47 | 0.96 | 0.97 |
+| untrained init masks | 1.32 [0.60-1.58] | 0.78 | 0.90 | - | 0.56 |
+
+1. **The readings stay alive on truth** (`eye_series.png`): same character across the red line; eyes 12, 14, 15 see
+   truth-period events larger than anything in training. No cosine fitting beyond what the slow field gives.
+2. **Where:** big discs in the two gyres (eyes 0-2 nested, NW), mid discs south-west, the smallest discs at the jet's
+   separation / along the jet axis (x ~ 50-90, y ~ 40-55). The discs mostly do NOT sit on the jet core: with
+   `signal_moment: second` the gyre LEVEL counts as signal (D-037), so the large discs collect gyre-mean vorticity.
+3. **Redundancy:** eye-eye |corr| on training median 0.28, max 0.95 (nested big discs).
+4. **Decode fails on truth:** ridge R² training/truth 0.95/−11.5, 0.97/−12.5, 0.98/−9.0 (L0/1/2). Reading (agent,
+   untested): the eyes now report real truth-period departures (drift 2.3, up to ~10 train-std for eyes 12/14), and a
+   linear map fitted on 500 days extrapolates them across 50 000 cells; untrained masks also gave −6.5..−10.5 (F-61).
+   The decode measures "is the training map valid out of range", not "is the eye's signal real".
+Open for the user: accept region eyes as the layer-1 form; then (a) energy on variance instead of the level so discs
+go to the jet, (b) the decode readout (bounded / per-region), (c) ellipses if discs are too rigid.
+
+### F-76. Space-coverage term on region eyes (user, 2026-12-08: "add eye kernels that search non-variable places — the eye's principle is find a readable signal whatever it is, sin x, x or 2"): the basin is now 97 % observed and two eyes read quiet places; signal on truth kept; but the jet separation at the western wall stays unobserved (2026-12-08)
+
+Code: `train.lambda_cover` (train.py, default 0) x `enc.uncovered()` (encoder.py): region eyes = each cell's distance
+outside its nearest disc / basin side (geometric, so an empty corner pulls from any distance; the binary edge's gradient
+vanishes 2 cells away); free masks = relu(1 − Σ masks). Grad report (`.tmps/grad_report/qg_region_cover/`): cover pull
+0.082 x decorrelation per unit λ -> λ_cover 12 (matched). Run `.tmps/runs/qg_l1_region_cover_seed0` = F-75 run +
+`train.lambda_cover=12`, nothing else (100 000 steps, cover loss 0.0009 at the end; IoU vs final at 50 000 0.979).
+Figures `<run>/figs_qg/` incl. `coverage.png` (`.tmps/qg_highpass/coverage_check.py`).
+
+| | cells observed | variance observed L0 / L1 / L2 | band truth/train | std truth/train | decode R² truth L0/L1/L2 |
+|---|---|---|---|---|---|
+| region (F-75) | 0.65 | 0.65 / 0.79 / 0.81 | 1.37 | 1.25 | −11.5 / −12.5 / −9.0 |
+| region + cover | **0.97** | 0.85 / 0.98 / 0.98 | 1.43 | 1.31 | −12.6 / −14.7 / −9.2 |
+
+1. Coverage reached mostly by the big eyes: eye 0 grew to 30 969 cells (the size ladder's 2x tolerance), a basin-wide
+   disc centred south reaches the jet axis eastward, another covers the south-east. Small eyes unchanged in place.
+2. Quiet-place eyes appear: eyes 2 and 5 (std 796 / 901, the lowest among the large eyes) read a nearly flat level with
+   small wiggles — the "y = 2" type the user asked for. All readings stay alive across the red line, as in F-75.
+3. Unobserved: an eastern wedge (x > 110, y 20–60, quiet) and the WESTERN-WALL JET SEPARATION (x < 20, y 40–65) —
+   the most variable cells of layer 0, hence only 0.85 of layer-0 variance observed with 0.97 of cells. Why the eyes
+   avoid it is not measured (reading, untested: a disc there would correlate with the nested NW / SW discs, which
+   decorrelation punishes).
+4. Unchanged problems: nested NW discs (eye-eye |corr| max 0.95), and the ridge decode on truth (F-75 item 4).

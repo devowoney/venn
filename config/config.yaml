@@ -52,6 +52,8 @@ model:
                         # saturates the sigmoids and freezes the masks before they organize
                         # (offcorr2 stalls at 0.53 vs 0.27 un-annealed). D-016.
   binary: soft          # soft = sigmoid is the mask | ste = 0/1 mask (sigmoid > 0.5) forward, soft gradient back
+  footprint: free       # free = one logit per cell | region = one disc per eye (learned centre + radius, all layers;
+                        # radii start on the size ladder). QG 2026-12-07: free masks memorize training eddies
   norm: none            # s_i normalization: none (whitening owns scale) | sqrt | softcount(ablation)
   init: multiscale      # multiscale (smooth footprints, own scale each) | random | flat(degenerate)
   init_std: 1.5         # logit std at init -> masks span a real 0..1 range, not all ~0.5
@@ -91,6 +93,8 @@ train:
   lambda_size: 0.3      # D-020 scale ladder: relu(|log(count_i/target_i)| - log(size_tol))^2.
                         # 0 disables -> every mask shrinks to a tiny patch (median 28 cells).
   size_tol: 2.0         # free within this factor of the target; penalized only outside it
+  lambda_cover: 0.0     # space coverage (QG 2026-12-07): cost of cells no eye observes (region eyes: distance to the
+                        # nearest disc). 0 = off. Lets eyes settle on quiet places (levels, trends), not only the jet
   recon_ridge: 1.0e-3   # ridge on the K+1 normal equations (relative to B; channels standardized)
 
   # --- D-024 spectral band ladder: assign each channel a TIMESCALE ------------------------------

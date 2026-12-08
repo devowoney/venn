@@ -14,6 +14,8 @@
   - [ ] Decide the train / validation / truth split with the user
   - [ ] Loader → `field[time, 2, H, W]`; run the CURRENT configuration unchanged; figures; decide next step
   - [ ] After QG: discuss the disputed theory points 1–2 (F-4, F-25)
+  - [x] 2026-12-07/08 (D-061): layer-1 eyes = regions (one disc each) + space-coverage term; signal kept on truth,
+    97 % of cells observed (F-75, F-76). Open: jet separation unobserved, nested discs, truth decode
 
 - **Frontal-cortex track (2026-10-01, branch `memory-intepreter`, D-033, SOP 05):** module 3 = frontal decoder maps the
   hippocampus's latent forecast to the field. v0 built (linear ridge, lags [0]) and scored on M=10/K=16: field R²/C

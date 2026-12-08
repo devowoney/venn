@@ -3350,3 +3350,24 @@ the user in favour of this single term.
     (`traj_t0_max`, days 0-243; user agreed). Agent flagged the risk: random batches already sampled the whole-record
     covariance and produced the time-splitting (F-61/F-62), so whole-trajectory decorrelation may bring it back;
     varying t0 may counter it. Loss terms now use the actual batch length (`nb`), identical for random batches.
+
+## D-061 — QG layer-1 eyes are REGIONS (one disc per eye) + a space-coverage term; principle: "find a readable signal whatever it is"
+
+**Date:** 2026-12-07 / 08. **Status:** ruled by the user; seed 0 run done (F-75, F-76). **Branch:** `qg-testbed`.
+
+- **Problem (user, 2026-12-07):** the QG eyes never gave an interpretable signal on the truth slice (F-61..F-74).
+  Cause measured in F-75: free masks (~50 000 cells) fitted to ~500 days memorize the training eddy positions and
+  go flat on truth, even on a high-passed field; fixed compact regions keep their signal there.
+- **Ruling 1 (2026-12-07, user: "good for disk eye choice"):** `model.footprint: region` — each eye = one binary disc,
+  the same in all 3 layers (B2c kept), learned centre + radius only; radii start on the size ladder. Default `free`
+  unchanged for every earlier run. Supersedes the free-cell eye for QG layer 1. Consistent with D-013 (regional
+  multi-scale sensors; overlap allowed).
+- **Ruling 2 (2026-12-08, user):** the eye's principle is "find a readable signal WHATEVER it is" — an oscillation
+  (sin x), a trend (x) or a constant (2) are all meaningful; variable regions are simply found first. So unobserved
+  quiet places are a defect: `train.lambda_cover` (default 0) costs each cell no eye observes (region eyes: distance
+  to the nearest disc). QG weight 12 = matched to the decorrelation pull at init (D-019 rule). Agent proposed it as the
+  smallest addition; the alternative (reserved low-variance eyes = explicit roles) was not chosen.
+- **Kept unchanged:** every other config_qg element (B2d weights, slow lag 12, one fixed batch, binary STE,
+  `signal_moment: second`). User (2026-12-08) declined a re-run with the original synthetic weights.
+- **Open:** the western-wall jet separation stays unobserved, nested NW discs (|corr| 0.95), negative ridge decode on
+  truth (F-75 item 4, F-76). Next step to decide with the user (agent's suggestion: energy on variance, not level).
